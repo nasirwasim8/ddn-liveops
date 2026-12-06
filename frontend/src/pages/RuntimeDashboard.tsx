@@ -1,0 +1,404 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import { Activity, Download, Flag, Play, Square } from 'lucide-react';
+import { api, EventMarker, formatDuration, formatTime, MetricPoint } from '../api/client';
+
+export default function RuntimeDashboard() {
+  const [hours, setHours] = useState<number>(0.25); // default 15 min for crisp live view
+  const [points, setPoints] = useState<MetricPoint[]>([]);
+  const [events, setEvents] = useState<EventMarker[]>([]);
+  const [summary, setSummary] = useState<any>(null);
+  const [health, setHealth] = useState<any>(null);
+  const [markerLabel, setMarkerLabel] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    try {
+      const [ts, sum, h] = await Promise.all([
+        api.getTimeseries(hours),
+        api.getSummary(hours),
+        api.getHealth(),
+      ]);
+      setPoints(ts.points);
+      setEvents(ts.events);
+      setSummary(sum);
+      setHealth(h);
+    } catch {
+      // backend may still be starting
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 4000);
+    return () => clearInterval(id);
+  }, [hours]);
+
+  const tenantAWorker = health?.workers?.tenant_a;
+  const tenantBWorker = health?.workers?.tenant_b;
+
+  const toggleTenantA = async () => {
+    setBusy(true);
+    try {
+      if (tenantAWorker?.running) {
+        await api.stopWorkload('tenant_a');
+      } else {
+        await api.startWorkload('tenant_a', 's3_soak', 3, 256);
+      }
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addMarker = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!markerLabel.trim()) return;
+    await api.postEvent(markerLabel.trim(), 'manual', 'tenant_a');
+    setMarkerLabel('');
+    await load();
+  };
+
+  // Insert explicit null breaks whenever there is an idle gap > 60s so stopped periods never draw fake curves
+  const chartData: any[] = [];
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (i > 0 && p.ts - points[i - 1].ts > 60) {
+      chartData.push({
+        ts: points[i - 1].ts + 1,
+        time: formatTime(points[i - 1].ts + 1),
+        tenantA_p50: null,
+        tenantA_p99: null,
+        tenantB_p99: null,
+        ttft_ms: null,
+      });
+    }
+    chartData.push({
+      ts: p.ts,
+      time: formatTime(p.ts),
+      tenantA_p50: p.tenant === 'tenant_a' ? p.s3_p50_ms : null,
+      tenantA_p99: p.tenant === 'tenant_a' ? p.s3_p99_ms : null,
+      tenantB_p99: p.tenant === 'tenant_b' ? p.s3_p99_ms : null,
+      ttft_ms: p.tenant === 'tenant_a' ? p.ttft_ms : null,
+      ops_per_sec: p.ops_per_sec,
+    });
+  }
+
+  // Filter & space out event markers so labels never pile up into an unreadable stack
+  const visibleMarkers: EventMarker[] = [];
+  if (chartData.length >= 2) {
+    const minTs = chartData[0].ts;
+    const maxTs = chartData[chartData.length - 1].ts;
+    const minSpacing = Math.max(5, (maxTs - minTs) * 0.06);
+    for (const ev of events) {
+      if (ev.ts < minTs || ev.ts > maxTs) continue;
+      const last = visibleMarkers[visibleMarkers.length - 1];
+      if (!last || ev.ts - last.ts >= minSpacing) {
+        visibleMarkers.push(ev);
+      }
+    }
+  }
+
+  const statsA = summary?.per_tenant?.tenant_a;
+
+  return (
+    <div className="space-y-6">
+      {/* Page Header (Infinia 101 Style) */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+              <Activity className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                  DDN Infinia Live Ops Engine
+                </h1>
+                <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                  Release 2.5
+                </span>
+              </div>
+              <p className="text-sm text-slate-500">
+                Continuous 24-hour soak telemetry, multi-tenant isolation, and zero-disruption administrative operations.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs">
+              {[
+                { label: '5m', val: 0.084 },
+                { label: '15m', val: 0.25 },
+                { label: '30m', val: 0.5 },
+                { label: '2h', val: 2 },
+                { label: '24h', val: 24 },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  onClick={() => setHours(opt.val)}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-semibold transition ${
+                    hours === opt.val
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <a
+              href={`/api/metrics/export.csv?hours=${hours}`}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+            >
+              <Download className="h-4 w-4 text-slate-500" /> Export CSV
+            </a>
+            <button
+              disabled={busy}
+              onClick={toggleTenantA}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white shadow-xs transition ${
+                tenantAWorker?.running
+                  ? 'bg-rose-600 hover:bg-rose-700'
+                  : 'bg-blue-600 hover:bg-blue-700'
+              }`}
+            >
+              {tenantAWorker?.running ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              {tenantAWorker?.running ? 'Stop Tenant A Soak' : 'Start Tenant A Soak'}
+            </button>
+          </div>
+        </div>
+
+        {/* Summary Callout — Clear Inference Architecture Statement */}
+        <div className="rounded-r-xl border border-blue-100 border-l-4 border-l-blue-600 bg-blue-50/70 px-4 py-3 text-sm text-slate-700 space-y-1.5">
+          <div>
+            <strong className="font-semibold text-blue-700">Real Inference on Infinia:</strong>{' '}
+            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">vLLM</span>{' '}
+            serves{' '}
+            <span className="font-mono text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded px-1.5 py-0.5">
+              {health?.vllm?.tenant_a?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
+            </span>{' '}
+            (or <span className="font-mono text-xs text-slate-700">Llama-3.2-3B-Instruct</span>), and{' '}
+            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">LMCache</span>{' '}
+            reads/writes KV-cache blocks to DDN Infinia S3 (<span className="font-mono text-xs text-blue-700">liveops-kv-a</span> / <span className="font-mono text-xs text-blue-700">liveops-kv-b</span>).
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-slate-600">
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              <strong className="text-blue-700">Lab Host:</strong>{' '}
+              {health?.gpu?.available
+                ? `${health.gpu.name} (${Math.round(health.gpu.memory_total_mib / 1024)} GB VRAM)`
+                : 'Local Lab Workstation'}
+            </span>
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              <strong className="text-blue-700">Storage:</strong> Single-Node DDN Infinia 2.5 (S3)
+            </span>
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              vLLM Tenant A (:{health?.vllm?.tenant_a?.port || 11010}):{' '}
+              <strong className={health?.vllm?.tenant_a?.status === 'running' ? 'text-emerald-700' : 'text-slate-500'}>
+                {health?.vllm?.tenant_a?.status === 'running' ? 'ONLINE' : 'STOPPED'}
+              </strong>
+            </span>
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              Mode: <strong className="font-mono text-blue-700">{tenantAWorker?.workload_mode || 's3_soak'}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">System Uptime</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                tenantAWorker?.running
+                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : 'bg-slate-100 text-slate-600'
+              }`}
+            >
+              {tenantAWorker?.running ? 'ACTIVE' : 'IDLE'}
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {formatDuration(summary?.uptime_seconds || 0)}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Tenant A: <span className="font-medium text-slate-700">{tenantAWorker?.running ? 'Running' : 'Idle'}</span>
+            {' · '}
+            Tenant B: <span className="font-medium text-slate-700">{tenantBWorker?.running ? 'Running' : 'Idle'}</span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Tenant A S3 p50 / p99</span>
+            <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+              S3 ENGINE
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-blue-700">
+            {statsA ? `${statsA.avg_s3_p50_ms} / ${statsA.avg_s3_p99_ms} ms` : '—'}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Peak p99: <span className="font-medium text-slate-700">{statsA ? `${statsA.max_s3_p99_ms} ms` : '—'}</span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Avg TTFT & Throughput</span>
+            <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
+              INFERENCE
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {statsA ? `${statsA.avg_ttft_ms} ms` : '—'}
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            {statsA ? `${statsA.avg_ops_per_sec} ops/s · ${statsA.avg_throughput_mbps} MB/s` : 'Start soak to collect'}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-500">Recorded Events / Errors</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                statsA?.total_errors
+                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                  : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+              }`}
+            >
+              {statsA?.total_errors ? `${statsA.total_errors} ERRORS` : 'HEALTHY'}
+            </span>
+          </div>
+          <div className="mt-2 text-2xl font-bold text-slate-900">
+            {events.length} <span className="text-base font-normal text-slate-500">markers</span>
+          </div>
+          <div className="mt-1 text-xs text-slate-500">
+            Errors: <span className="font-medium text-slate-700">{statsA?.total_errors || 0}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Latency & Event Marker Chart */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-blue-600" />
+            <h2 className="text-base font-semibold text-slate-900">Latency & Event Markers (p50 / p99 ms)</h2>
+          </div>
+          <form onSubmit={addMarker} className="flex items-center gap-2">
+            <input
+              type="text"
+              value={markerLabel}
+              onChange={(e) => setMarkerLabel(e.target.value)}
+              placeholder="Mark custom event on chart..."
+              className="w-60 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Flag className="h-4 w-4 text-blue-600" /> Mark Event
+            </button>
+          </form>
+        </div>
+
+        <div className="h-80 w-full">
+          {chartData.length === 0 ? (
+            <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/50 text-sm text-slate-500">
+              No telemetry points yet. Click "Start Tenant A Soak" to begin collecting live samples.
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 18, right: 24, left: 0, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                <XAxis
+                  dataKey="ts"
+                  type="number"
+                  domain={['dataMin', 'dataMax']}
+                  tickFormatter={(v) => formatTime(Number(v))}
+                  stroke="#64748b"
+                  fontSize={11}
+                />
+                <YAxis stroke="#64748b" fontSize={11} unit=" ms" />
+                <Tooltip
+                  labelFormatter={(v) => formatTime(Number(v))}
+                  contentStyle={{
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: 10,
+                    boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
+                  }}
+                />
+                <Legend />
+                <Line type="linear" dataKey="tenantA_p50" name="Tenant A S3 p50" stroke="#2563eb" dot={false} strokeWidth={2} connectNulls={false} />
+                <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} connectNulls={false} />
+                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2} connectNulls={false} />
+                <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} connectNulls={false} />
+                {visibleMarkers.slice(-10).map((ev) => (
+                  <ReferenceLine
+                    key={ev.id}
+                    x={ev.ts}
+                    stroke="#e11d48"
+                    strokeWidth={1.5}
+                    strokeDasharray="4 4"
+                    label={{
+                      value: ev.category.toUpperCase(),
+                      fill: '#be123c',
+                      fontSize: 10,
+                      fontWeight: 600,
+                      position: 'top',
+                    }}
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          )}
+        </div>
+      </div>
+
+      {/* Recent Event Log */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+        <h2 className="mb-3 text-base font-semibold text-slate-900">Operational Event Timeline</h2>
+        {events.length === 0 ? (
+          <p className="text-sm text-slate-500">No events recorded yet.</p>
+        ) : (
+          <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 text-sm">
+            {[...events].reverse().slice(0, 20).map((ev) => (
+              <div key={ev.id} className="flex items-center justify-between py-2.5">
+                <div className="flex items-center gap-3">
+                  <span className="font-mono text-xs text-slate-500">{formatTime(ev.ts)}</span>
+                  <span className="rounded-md bg-blue-50 border border-blue-100 px-2 py-0.5 text-[11px] font-semibold uppercase text-blue-700">
+                    {ev.category}
+                  </span>
+                  <span className="text-slate-800">{ev.label}</span>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    ev.status === 'success'
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  {ev.duration_ms > 0 ? `${ev.duration_ms} ms` : ev.status}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

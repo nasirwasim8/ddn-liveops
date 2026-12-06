@@ -1,0 +1,37 @@
+{
+  "mode": "dryrun",
+  "mgmt_server": "192.168.147.129",
+  "mgmt_user": "realm_admin",
+  "mgmt_password": "",
+  "ssh_host": "192.168.147.129",
+  "ssh_port": 22,
+  "ssh_user": "",
+  "ssh_password": "",
+  "s3_endpoint": "https://192.168.147.129:8111",
+  "s3_verify_ssl": false,
+  "kv_demo_guard_port": 11000,
+  "tenants": {
+    "tenant_a": {
+      "name": "liveops-tenant-a",
+      "subtenant": "liveops-sub-a",
+      "bucket": "liveops-kv-a",
+      "endpoint": "https://192.168.147.129:8111",
+      "access_key": "",
+      "secret_key": "",
+      "vllm_port": 11010,
+      "model": "meta-llama/Llama-3.1-8B-Instruct",
+      "provisioned": true
+    },
+    "tenant_b": {
+      "name": "liveops-tenant-b",
+      "subtenant": "liveops-sub-b",
+      "bucket": "liveops-kv-b",
+      "endpoint": "https://192.168.147.129:8111",
+      "access_key": "",
+      "secret_key": "",
+      "vllm_port": 11011,
+      "model": "meta-llama/Llama-3.1-8B-Instruct",
+      "provisioned": false
+    }
+  }
+}

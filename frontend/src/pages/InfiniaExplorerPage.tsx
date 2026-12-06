@@ -1,0 +1,242 @@
+import React, { useEffect, useState } from 'react';
+import { Database, Folder, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
+import { api } from '../api/client';
+
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+export default function InfiniaExplorerPage() {
+  const [tenantKey, setTenantKey] = useState<'tenant_a' | 'tenant_b'>('tenant_a');
+  const [buckets, setBuckets] = useState<any[]>([]);
+  const [selectedBucket, setSelectedBucket] = useState<string>('');
+  const [objectsData, setObjectsData] = useState<any>(null);
+  const [tenantName, setTenantName] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const loadBuckets = async (tk: 'tenant_a' | 'tenant_b' = tenantKey) => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.getExplorerBuckets(tk);
+      setBuckets(res.buckets || []);
+      setTenantName(res.tenant_name || tk);
+      const primary = res.buckets?.find((b: any) => b.is_primary)?.name || res.buckets?.[0]?.name || '';
+      setSelectedBucket(primary);
+      if (primary) {
+        await loadObjects(primary, tk);
+      } else {
+        setObjectsData(null);
+      }
+    } catch (e: any) {
+      setError(e.message);
+      setBuckets([]);
+      setObjectsData(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadObjects = async (bucket: string, tk: 'tenant_a' | 'tenant_b' = tenantKey) => {
+    if (!bucket) return;
+    setLoading(true);
+    setError('');
+    try {
+      const res = await api.getExplorerObjects(bucket, tk);
+      setObjectsData(res);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadBuckets(tenantKey);
+  }, [tenantKey]);
+
+  const handleDeleteObj = async (key: string) => {
+    if (!selectedBucket) return;
+    try {
+      await api.deleteExplorerObject(selectedBucket, key, tenantKey);
+      await loadObjects(selectedBucket, tenantKey);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+            <HardDrive className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">Infinia Explorer</h1>
+              <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                Tenant: {tenantName || tenantKey}
+              </span>
+            </div>
+            <p className="text-sm text-slate-500">
+              Browse live Infinia S3 buckets and objects (including real Llama-3.1-8B BFLOAT16 KV-cache tensors) directly inside Live Ops.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs">
+            <button
+              onClick={() => setTenantKey('tenant_a')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tenantKey === 'tenant_a' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              Tenant A
+            </button>
+            <button
+              onClick={() => setTenantKey('tenant_b')}
+              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${
+                tenantKey === 'tenant_b' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              Tenant B
+            </button>
+          </div>
+          <button
+            disabled={loading}
+            onClick={() => loadBuckets(tenantKey)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-2xs hover:bg-slate-50"
+          >
+            <RefreshCw className={`h-4 w-4 text-blue-600 ${loading ? 'animate-spin' : ''}`} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-700">{error}</div>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Buckets List */}
+        <div className="lg:col-span-3 rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+          <div className="mb-3 flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-500">
+            <span>Buckets ({buckets.length})</span>
+            <Database className="h-4 w-4 text-blue-600" />
+          </div>
+          {buckets.length === 0 ? (
+            <p className="text-xs text-slate-400">No buckets available for this tenant.</p>
+          ) : (
+            <div className="space-y-1">
+              {buckets.map((b) => {
+                const active = selectedBucket === b.name;
+                return (
+                  <button
+                    key={b.name}
+                    onClick={() => {
+                      setSelectedBucket(b.name);
+                      loadObjects(b.name, tenantKey);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
+                      active
+                        ? 'bg-blue-50 font-semibold text-blue-700 border border-blue-200'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Folder className={`h-4 w-4 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400'}`} />
+                    <span className="truncate font-mono text-xs">{b.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Objects Table */}
+        <div className="lg:col-span-9 rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-2.5">
+              <Folder className="h-5 w-5 text-blue-600" />
+              <span className="font-mono text-base font-bold text-slate-900">
+                {selectedBucket || 'Select a bucket'}
+              </span>
+              {objectsData && (
+                <span className="rounded-full bg-blue-50 border border-blue-100 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                  {objectsData.count} objects · {formatBytes(objectsData.total_bytes || 0)}
+                </span>
+              )}
+            </div>
+            {selectedBucket && (
+              <button
+                onClick={() => loadObjects(selectedBucket, tenantKey)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
+              </button>
+            )}
+          </div>
+
+          {!objectsData || objectsData.objects?.length === 0 ? (
+            <p className="py-8 text-center text-sm text-slate-500">
+              No objects found in this bucket yet. Start inference or soak to see live KV-cache objects appear.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
+                  <tr>
+                    <th className="py-2.5 pr-4">Object Key</th>
+                    <th className="py-2.5 pr-4">Size</th>
+                    <th className="py-2.5 pr-4">Last Modified</th>
+                    <th className="py-2.5 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {objectsData.objects.map((obj: any) => {
+                    const isKvTensor = obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
+                    return (
+                      <tr key={obj.key} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 pr-4">
+                          <div className="flex items-center gap-2">
+                            {isKvTensor && (
+                              <span className="shrink-0 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                                KV BFLOAT16
+                              </span>
+                            )}
+                            <span className="font-mono text-xs text-slate-800 break-all">{obj.key}</span>
+                          </div>
+                        </td>
+                        <td className="py-2.5 pr-4 whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
+                          {formatBytes(obj.size)}
+                        </td>
+                        <td className="py-2.5 pr-4 whitespace-nowrap text-xs text-slate-500">
+                          {obj.last_modified ? new Date(obj.last_modified).toLocaleString() : '—'}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {selectedBucket.startsWith('liveops-') && (
+                            <button
+                              onClick={() => handleDeleteObj(obj.key)}
+                              title="Delete object"
+                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,435 @@
+import React, { useEffect, useState } from 'react';
+import {
+  CheckCircle2,
+  Cpu,
+  FileCode2,
+  Gauge,
+  Play,
+  Power,
+  Rocket,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  Terminal,
+} from 'lucide-react';
+import { api, formatDuration } from '../api/client';
+
+export default function WorkloadsPage() {
+  const [data, setData] = useState<any>(null);
+  const [modeA, setModeA] = useState('vllm_inference');
+  const [modeB, setModeB] = useState('s3_soak');
+  const [lmcacheDoc, setLmcacheDoc] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = async () => {
+    try {
+      setData(await api.getWorkloads());
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    load();
+    const id = setInterval(load, 2500);
+    return () => clearInterval(id);
+  }, []);
+
+  const handlePauseKv = async () => {
+    setBusy('pause_kv');
+    setError('');
+    try {
+      await api.pauseKvDemo();
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRestoreKv = async () => {
+    setBusy('restore_kv');
+    setError('');
+    try {
+      await api.restoreKvDemo();
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleLaunchVllm = async () => {
+    setBusy('launch_vllm');
+    setError('');
+    try {
+      await api.launchVllm('tenant_a', '/home/nwasim/models/Llama-3.1-8B-Instruct', 0.88);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleStopVllm = async () => {
+    setBusy('stop_vllm');
+    setError('');
+    try {
+      await api.stopVllm('tenant_a');
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const toggle = async (tenantKey: 'tenant_a' | 'tenant_b') => {
+    setBusy(tenantKey);
+    setError('');
+    try {
+      const worker = data?.workers?.[tenantKey];
+      if (worker?.running) {
+        await api.stopWorkload(tenantKey);
+      } else {
+        await api.startWorkload(tenantKey, tenantKey === 'tenant_a' ? modeA : modeB, 3, 256);
+      }
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const showLmcache = async (tenantKey: 'tenant_a' | 'tenant_b') => {
+    setError('');
+    try {
+      setLmcacheDoc(await api.getLmcacheConfig(tenantKey));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const guard = data?.kv_demo_guard;
+  const gpu = data?.gpu;
+  const vllmA = data?.vllm?.tenant_a;
+  const terminal = data?.terminal;
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-3">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+            <Cpu className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                Concurrent Workloads & Local GPU Control
+              </h1>
+              <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
+                Tenant A vs B
+              </span>
+            </div>
+            <p className="text-sm text-slate-500">
+              Manage GPU VRAM, launch isolated vLLM + LMCache inference, and run Job A & Job B side by side.
+            </p>
+          </div>
+        </div>
+
+        <div className="rounded-r-xl border border-blue-100 border-l-4 border-l-blue-600 bg-blue-50/70 px-4 py-3 text-sm text-slate-700 space-y-1.5">
+          <div>
+            <strong className="font-semibold text-blue-700">Real Inference on Infinia:</strong>{' '}
+            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">vLLM</span>{' '}
+            serves{' '}
+            <span className="font-mono text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded px-1.5 py-0.5">
+              {vllmA?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
+            </span>{' '}
+            (or <span className="font-mono text-xs">Llama-3.2-3B-Instruct</span>), and{' '}
+            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">LMCache</span>{' '}
+            reads/writes KV-cache blocks to DDN Infinia S3 per tenant.
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              <strong className="text-blue-700">Lab Host:</strong>{' '}
+              {gpu?.available
+                ? `${gpu.name} (${Math.round(gpu.memory_total_mib / 1024)} GB VRAM)`
+                : 'Local Lab Workstation'}
+            </span>
+            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
+              <strong className="text-blue-700">Storage:</strong> Single-Node DDN Infinia 2.5 (S3)
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-700">{error}</div>
+      )}
+
+      {/* GPU & Local Model Control Panel (Step 2 & Step 3 right on the UI) */}
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Gauge className="h-5 w-5 text-blue-600" />
+            <h2 className="text-base font-semibold text-slate-900">
+              Local GPU & Model Control (5-Min Live Inference Test)
+            </h2>
+          </div>
+
+          {/* Live Model Running Badge */}
+          <div className="flex items-center gap-2">
+            {vllmA?.status === 'running' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                MODEL RUNNING: {vllmA.model} (:11010)
+              </span>
+            ) : vllmA?.status === 'starting' ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 animate-pulse">
+                LOADING MODEL: {vllmA.model} (:11010)...
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
+                Live Ops vLLM (:11010): STOPPED
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* GPU VRAM Meter */}
+        {gpu?.available && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-800">{gpu.name}</span>
+              <div className="flex items-center gap-3 font-mono">
+                <span className="text-slate-600">
+                  Used: <strong className="text-slate-900">{gpu.memory_used_mib.toLocaleString()} MiB</strong>
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className={gpu.memory_free_mib > 16000 ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>
+                  Free: {gpu.memory_free_mib.toLocaleString()} MiB
+                </span>
+                <span className="text-slate-300">|</span>
+                <span className="text-slate-600">Total: {gpu.memory_total_mib.toLocaleString()} MiB</span>
+              </div>
+            </div>
+            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div
+                className={`h-full transition-all duration-500 ${
+                  gpu.used_pct > 85 ? 'bg-amber-500' : 'bg-blue-600'
+                }`}
+                style={{ width: `${Math.min(100, gpu.used_pct)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* KV Demo Resource Guard Banner */}
+        {guard && (
+          <div
+            className={`flex items-center gap-3 rounded-xl border p-3.5 text-xs ${
+              guard.safe_to_start_inference
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-amber-200 bg-amber-50 text-amber-900'
+            }`}
+          >
+            {guard.safe_to_start_inference ? (
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
+            )}
+            <span>
+              <strong>KV-Demo Guard (Port {guard.guard_port}):</strong> {guard.message}
+            </span>
+          </div>
+        )}
+
+        {/* Action Buttons */}
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            disabled={busy !== null || !guard?.kv_demo_active}
+            onClick={handlePauseKv}
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40"
+          >
+            <Power className="h-4 w-4" />
+            {busy === 'pause_kv' ? 'Freeing GPU...' : '1. Pause KV Demo & Free GPU'}
+          </button>
+
+          <button
+            disabled={busy !== null || guard?.kv_demo_active || vllmA?.status === 'running' || vllmA?.status === 'starting'}
+            onClick={handleLaunchVllm}
+            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-40"
+          >
+            <Rocket className="h-4 w-4" />
+            {busy === 'launch_vllm' ? 'Launching...' : '2. Launch Live Ops vLLM (:11010)'}
+          </button>
+
+          <button
+            disabled={busy !== null || vllmA?.status === 'stopped'}
+            onClick={handleStopVllm}
+            className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+          >
+            <Square className="h-4 w-4" /> Stop Live Ops vLLM
+          </button>
+
+          <button
+            disabled={busy !== null || guard?.kv_demo_active}
+            onClick={handleRestoreKv}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+          >
+            <RotateCcw className="h-4 w-4 text-emerald-600" /> Restore KV Demo (ddn-vllm)
+          </button>
+        </div>
+
+        {/* Live CLI Terminal Output */}
+        <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-slate-200">
+          <div className="mb-2 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+            <div className="flex items-center gap-2 font-mono text-slate-300">
+              <Terminal className="h-4 w-4 text-blue-400" />
+              <span>Live Server CLI & Model Output (Lab Host)</span>
+            </div>
+            <span className="font-mono text-[11px] text-emerald-400">
+              {gpu?.available ? `GPU Free: ${gpu.memory_free_mib.toLocaleString()} MiB` : ''}
+            </span>
+          </div>
+          <pre className="max-h-56 overflow-y-auto font-mono text-xs leading-relaxed text-emerald-300 whitespace-pre-wrap">
+            {gpu?.raw_cli ? `$ nvidia-smi\n${gpu.raw_cli}\n` : ''}
+            {terminal?.cli_lines?.length ? `\n${terminal.cli_lines.join('\n')}\n` : ''}
+            {terminal?.vllm_log_lines?.length
+              ? `\n--- vLLM (:11010) Server Log ---\n${terminal.vllm_log_lines.slice(-25).join('\n')}`
+              : '\nClick "1. Pause KV Demo & Free GPU" to release VRAM, then "2. Launch Live Ops vLLM (:11010)" to load Llama-3.1-8B-Instruct.'}
+          </pre>
+        </div>
+      </div>
+
+      {/* Job A vs Job B Side-by-Side Cards */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {(['tenant_a', 'tenant_b'] as const).map((slot) => {
+          const worker = data?.workers?.[slot];
+          const vllm = data?.vllm?.[slot];
+          const mode = slot === 'tenant_a' ? modeA : modeB;
+          const setMode = slot === 'tenant_a' ? setModeA : setModeB;
+          const last = worker?.last_sample;
+
+          return (
+            <div key={slot} className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Cpu className={`h-5 w-5 ${slot === 'tenant_a' ? 'text-blue-600' : 'text-indigo-600'}`} />
+                  <h2 className="text-base font-semibold text-slate-900">
+                    {slot === 'tenant_a' ? 'Job A — Tenant A' : 'Job B — Tenant B'}
+                  </h2>
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    worker?.running
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {worker?.running ? 'RUNNING' : 'STOPPED'}
+                </span>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">Isolated Bucket</div>
+                  <div className="mt-0.5 font-mono text-sm font-semibold text-blue-700">{worker?.bucket || '—'}</div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">vLLM Port ({vllm?.port})</div>
+                  <div
+                    className={`mt-0.5 font-mono text-sm font-semibold ${
+                      vllm?.status === 'running'
+                        ? 'text-emerald-600'
+                        : vllm?.status === 'starting'
+                        ? 'text-blue-600'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    {vllm?.status || 'stopped'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">Latest S3 p50 / p99</div>
+                  <div className="mt-0.5 text-sm font-bold text-slate-900">
+                    {last?.s3_p50_ms ? `${last.s3_p50_ms} / ${last.s3_p99_ms} ms` : '—'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">TTFT / Ops · Uptime</div>
+                  <div className="mt-0.5 text-sm font-semibold text-slate-800">
+                    {last?.ttft_ms ? `${last.ttft_ms} ms` : `${worker?.total_ops || 0} ops`} ·{' '}
+                    {formatDuration(worker?.uptime_seconds || 0)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <select
+                  value={mode}
+                  disabled={worker?.running}
+                  onChange={(e) => setMode(e.target.value)}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
+                >
+                  <option value="vllm_inference">vLLM + LMCache Inference (GPU / P1)</option>
+                  <option value="s3_soak">S3 KV-Chunk Soak (No GPU / P0)</option>
+                </select>
+                <button
+                  disabled={busy !== null}
+                  onClick={() => toggle(slot)}
+                  className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold text-white shadow-xs ${
+                    worker?.running ? 'bg-rose-600 hover:bg-rose-700' : 'bg-blue-600 hover:bg-blue-700'
+                  }`}
+                >
+                  {worker?.running ? <Square className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                  {worker?.running ? 'Stop' : 'Start'}
+                </button>
+                <button
+                  onClick={() => showLmcache(slot)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <FileCode2 className="h-4 w-4 text-blue-600" /> LMCache YAML
+                </button>
+              </div>
+              {worker?.last_error && (
+                <div className="mt-3 rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700">
+                  Last error: {worker.last_error}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {lmcacheDoc && (
+        <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
+              Generated Isolated LMCache Config ({lmcacheDoc.tenant_key})
+            </h3>
+            <span className="font-mono text-xs text-slate-500">{lmcacheDoc.yaml_path}</span>
+          </div>
+          <div>
+            <div className="mb-1 text-xs font-medium text-slate-500">GPU Lab Node Launch Command:</div>
+            <pre className="overflow-x-auto rounded-lg bg-slate-900 p-3.5 font-mono text-xs text-emerald-300">
+              {lmcacheDoc.launch_command}
+            </pre>
+          </div>
+          <div>
+            <div className="mb-1 text-xs font-medium text-slate-500">YAML Content:</div>
+            <pre className="overflow-x-auto rounded-lg bg-slate-50 border border-slate-200 p-3.5 font-mono text-xs text-slate-800">
+              {lmcacheDoc.yaml_content}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

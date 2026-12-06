@@ -1,0 +1,150 @@
+"""
+Admin Operations Under Load Router:
+Executes real (or dryrun) Infinia admin tasks while the soak workload is active,
+automatically dropping a timestamped marker on the 24h chart, measuring
+baseline vs post-op latency delta, and returning exact CLI command + output
+for the Runtime Live CLI Monitor.
+"""
+import time
+import uuid
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from app.core.config import ensure_bucket, get_s3_client, get_tenant_config, load_config
+from app.core.infinia_mgmt import get_first_cluster, mgmt_request, redcli_user_add
+from app.core.metrics_store import metrics_store
+
+router = APIRouter()
+
+
+class AdminOpRequest(BaseModel):
+    operation: str  # create_bucket | delete_bucket | create_user | enable_versioning | list_tenants
+    tenant_key: str = "tenant_a"
+
+
+@router.post("/admin-ops/run")
+def run_admin_operation(req: AdminOpRequest):
+    cfg = load_config()
+    tcfg = get_tenant_config(req.tenant_key)
+    endpoint = tcfg.get("endpoint") or cfg.get("s3_endpoint", "https://192.168.147.129:8111")
+    mgmt_server = cfg.get("mgmt_server", "192.168.147.129")
+    before_metrics = metrics_store.get_recent_window_avg(tenant=req.tenant_key, seconds=30.0)
+    t0 = time.perf_counter()
+    op = req.operation
+    detail = ""
+    cli_command = ""
+    cli_output = ""
+
+    try:
+        if cfg.get("mode") == "dryrun":
+            time.sleep(0.22)
+            cli_command = f"# dryrun: {op} --tenant {tcfg['name']} --endpoint {endpoint}"
+            detail = f"Executed '{op}' on {tcfg['name']} (dryrun)"
+            cli_output = f"OK (dryrun) — {detail}"
+        else:
+            if op == "create_bucket":
+                s3 = get_s3_client(req.tenant_key)
+                bname = f"liveops-adm-{uuid.uuid4().hex[:6]}"
+                cli_command = f"aws s3api create-bucket --bucket {bname} --endpoint-url {endpoint} --no-verify-ssl"
+                resp = s3.create_bucket(Bucket=bname)
+                code = resp.get("ResponseMetadata", {}).get("HTTPStatusCode", 200)
+                detail = f"Created temporary admin bucket '{bname}'"
+                cli_output = f"HTTP {code} OK\n{{\n  \"Location\": \"/{bname}\"\n}}"
+            elif op == "delete_bucket":
+                s3 = get_s3_client(req.tenant_key)
+                buckets = [b["Name"] for b in s3.list_buckets().get("Buckets", []) if b["Name"].startswith("liveops-adm-")]
+                if not buckets:
+                    bname = f"liveops-adm-{uuid.uuid4().hex[:6]}"
+                    s3.create_bucket(Bucket=bname)
+                    resp = s3.delete_bucket(Bucket=bname)
+                    code = resp.get("ResponseMetadata", {}).get("HTTPStatusCode", 204)
+                    cli_command = f"aws s3api delete-bucket --bucket {bname} --endpoint-url {endpoint} --no-verify-ssl"
+                    detail = f"Created and deleted temporary bucket '{bname}'"
+                    cli_output = f"HTTP {code} No Content · Bucket '{bname}' deleted."
+                else:
+                    bname = buckets[0]
+                    cli_command = f"aws s3api delete-bucket --bucket {bname} --endpoint-url {endpoint} --no-verify-ssl"
+                    resp = s3.delete_bucket(Bucket=bname)
+                    code = resp.get("ResponseMetadata", {}).get("HTTPStatusCode", 204)
+                    detail = f"Deleted temporary admin bucket '{bname}'"
+                    cli_output = f"HTTP {code} No Content · Bucket '{bname}' deleted."
+            elif op == "create_user":
+                uname = f"adm_test_{uuid.uuid4().hex[:5]}"
+                cli_command = f"redcli --server https://{mgmt_server} user add {uname} -t {tcfg['name']} -p '••••••••'"
+                ok = redcli_user_add(uname, tcfg["name"])
+                if not ok:
+                    raise RuntimeError(f"redcli user add failed for {uname}")
+                detail = f"Created tenant user '{uname}' in '{tcfg['name']}'"
+                cli_output = f"User '{uname}' has been added to tenant '{tcfg['name']}'."
+            elif op == "enable_versioning":
+                s3 = get_s3_client(req.tenant_key)
+                bucket = ensure_bucket(req.tenant_key)
+                cli_command = (
+                    f"aws s3api put-bucket-versioning --bucket {bucket} "
+                    f"--versioning-configuration Status=Enabled --endpoint-url {endpoint} --no-verify-ssl"
+                )
+                s3.put_bucket_versioning(
+                    Bucket=bucket,
+                    VersioningConfiguration={"Status": "Enabled"},
+                )
+                ver = s3.get_bucket_versioning(Bucket=bucket).get("Status", "Enabled")
+                detail = f"Bucket versioning set and verified ({ver}) on '{bucket}'"
+                cli_output = f"HTTP 200 OK · get-bucket-versioning -> {{\"Status\": \"{ver}\"}}"
+            elif op == "list_tenants":
+                cluster = get_first_cluster()
+                cli_command = f"curl -sk -H 'Authorization: Bearer ••••' https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants"
+                r = mgmt_request("GET", f"/redapi/v1/clusters/{cluster}/tenants")
+                r.raise_for_status()
+                raw = r.json().get("data", [])
+                names = [t.get("name", t) if isinstance(t, dict) else str(t) for t in (raw if isinstance(raw, list) else raw.keys())]
+                detail = f"Listed {len(names)} tenants on cluster '{cluster}'"
+                cli_output = f"HTTP {r.status_code} OK · Cluster '{cluster}' tenants ({len(names)}): {', '.join(names)}"
+            else:
+                raise HTTPException(status_code=400, detail=f"Unsupported admin operation: {op}")
+
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        after_metrics = metrics_store.get_recent_window_avg(tenant=req.tenant_key, seconds=30.0)
+        p99_before = before_metrics["s3_p99_ms"]
+        p99_after = after_metrics["s3_p99_ms"]
+        delta_pct = round(((p99_after - p99_before) / p99_before) * 100.0, 2) if p99_before > 0 else 0.0
+
+        ev = metrics_store.record_event(
+            category="admin",
+            label=f"Admin: {op} ({duration_ms} ms)",
+            tenant=req.tenant_key,
+            duration_ms=duration_ms,
+            status="success",
+            details={
+                "operation": op,
+                "detail": detail,
+                "p99_before_ms": p99_before,
+                "p99_after_ms": p99_after,
+                "p99_delta_pct": delta_pct,
+            },
+        )
+        return {
+            "status": "success",
+            "operation": op,
+            "duration_ms": duration_ms,
+            "detail": detail,
+            "cli_command": cli_command,
+            "cli_output": cli_output,
+            "metrics_before": before_metrics,
+            "metrics_after": after_metrics,
+            "p99_delta_pct": delta_pct,
+            "event": ev,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        metrics_store.record_event(
+            category="admin",
+            label=f"Admin: {op} FAILED",
+            tenant=req.tenant_key,
+            duration_ms=duration_ms,
+            status="failed",
+            details={"operation": op, "error": str(exc)[:200]},
+        )
+        raise HTTPException(status_code=500, detail=str(exc))

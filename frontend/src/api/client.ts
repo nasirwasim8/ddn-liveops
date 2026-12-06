@@ -1,0 +1,146 @@
+const API_BASE = '/api';
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    let msg = text;
+    try {
+      const parsed = JSON.parse(text);
+      msg = parsed.detail || text;
+    } catch {
+      // keep raw text
+    }
+    throw new Error(msg || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
+
+export interface MetricPoint {
+  id: number;
+  ts: number;
+  tenant: string;
+  workload_mode: string;
+  ttft_ms: number;
+  tokens_per_sec: number;
+  s3_p50_ms: number;
+  s3_p99_ms: number;
+  ops_per_sec: number;
+  throughput_mbps: number;
+  error_count: number;
+}
+
+export interface EventMarker {
+  id: number;
+  ts: number;
+  category: string;
+  label: string;
+  tenant: string;
+  duration_ms: number;
+  status: string;
+  details: Record<string, unknown>;
+}
+
+export interface CheckpointRun {
+  id: number;
+  ts: number;
+  tenant: string;
+  checkpoint_id: string;
+  checkpoint_type: string;
+  objects_saved: number;
+  bytes_saved: number;
+  flush_ms: number;
+  stop_ms: number;
+  restart_ms: number;
+  restore_ms: number;
+  total_rto_ms: number;
+  cold_ttft_ms: number;
+  restored_ttft_ms: number;
+  notes: string;
+  speedup_vs_cold?: number;
+  disclaimer?: string;
+  is_infinia_storage_snapshot?: boolean;
+}
+
+export const api = {
+  getHealth: () => req<any>('/health'),
+  getConfig: () => req<any>('/config'),
+  saveConfig: (payload: any) => req<any>('/config', { method: 'PUT', body: JSON.stringify(payload) }),
+  testS3: (tenant_key = 'tenant_a') => req<any>(`/config/test-s3?tenant_key=${tenant_key}`, { method: 'POST' }),
+
+  getTimeseries: (hours = 24, tenant?: string) =>
+    req<{ hours: number; points: MetricPoint[]; events: EventMarker[] }>(
+      `/metrics/timeseries?hours=${hours}${tenant ? `&tenant=${tenant}` : ''}`
+    ),
+  getSummary: (hours = 24) => req<any>(`/metrics/summary?hours=${hours}`),
+  postEvent: (label: string, category = 'manual', tenant = 'tenant_a') =>
+    req<any>('/events', { method: 'POST', body: JSON.stringify({ label, category, tenant }) }),
+
+  getTenants: () => req<any>('/tenants'),
+  getClusterTree: () => req<any>('/tenants/cluster-tree'),
+  bulkProvision: (format: 'csv' | 'yaml', content: string) =>
+    req<any>('/tenants/bulk-provision', { method: 'POST', body: JSON.stringify({ format, content }) }),
+  bulkCleanup: () => req<any>('/tenants/bulk-cleanup', { method: 'POST' }),
+  provisionTenantB: (payload: {
+    tenant_name?: string;
+    subtenant_name?: string;
+    bucket_name?: string;
+    admin_user?: string;
+  }) => req<any>('/tenants/provision-b', { method: 'POST', body: JSON.stringify(payload) }),
+  verifyIsolation: () => req<any>('/tenants/verify-isolation', { method: 'POST' }),
+
+  runAdminOp: (operation: string, tenant_key = 'tenant_a') =>
+    req<any>('/admin-ops/run', { method: 'POST', body: JSON.stringify({ operation, tenant_key }) }),
+
+  getWorkloads: () => req<any>('/workloads'),
+  pauseKvDemo: () => req<any>('/workloads/gpu/pause-kv-demo', { method: 'POST' }),
+  restoreKvDemo: () => req<any>('/workloads/gpu/restore-kv-demo', { method: 'POST' }),
+  launchVllm: (tenant_key = 'tenant_a', model_path = '/home/nwasim/models/Llama-3.1-8B-Instruct', gpu_mem = 0.88) =>
+    req<any>(`/workloads/${tenant_key}/vllm/launch`, {
+      method: 'POST',
+      body: JSON.stringify({ model_path, gpu_mem }),
+    }),
+  stopVllm: (tenant_key = 'tenant_a') => req<any>(`/workloads/${tenant_key}/vllm/stop`, { method: 'POST' }),
+  startWorkload: (tenant_key: string, workload_mode = 's3_soak', interval_sec = 3, object_kb = 256) =>
+    req<any>(`/workloads/${tenant_key}/start`, {
+      method: 'POST',
+      body: JSON.stringify({ workload_mode, interval_sec, object_kb }),
+    }),
+  stopWorkload: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/stop`, { method: 'POST' }),
+  getLmcacheConfig: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/lmcache-config`),
+
+  getCheckpoints: () => req<{ disclaimer: string; runs: CheckpointRun[] }>('/checkpoints'),
+  runCheckpoint: (tenant_key = 'tenant_a') =>
+    req<CheckpointRun>('/checkpoints/run', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
+  runVersioningTest: (tenant_key = 'tenant_a') =>
+    req<any>('/checkpoints/versioning-test', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
+
+  getExplorerBuckets: (tenant_key = 'tenant_a') => req<any>(`/explorer/buckets?tenant_key=${tenant_key}`),
+  getExplorerObjects: (bucket: string, tenant_key = 'tenant_a') =>
+    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?tenant_key=${tenant_key}`),
+  deleteExplorerObject: (bucket: string, key: string, tenant_key = 'tenant_a') =>
+    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`, {
+      method: 'DELETE',
+    }),
+
+  resetEnv: (clear_tenant_a_metrics = false, delete_tenant_b_objects = true) =>
+    req<any>('/reset', {
+      method: 'POST',
+      body: JSON.stringify({ clear_tenant_a_metrics, delete_tenant_b_objects }),
+    }),
+};
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return `${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m ${String(sec).padStart(2, '0')}s`;
+}
+
+export function formatTime(ts: number): string {
+  return new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
