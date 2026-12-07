@@ -46,13 +46,13 @@ export default function InfiniaExplorerPage() {
     }
   };
 
-  const loadObjects = async (bucket: string, tk: 'tenant_a' | 'tenant_b' = tenantKey) => {
+  const loadObjects = async (bucket: string, tk: 'tenant_a' | 'tenant_b' = tenantKey, prefix = '') => {
     if (!bucket) return;
     setLoading(true);
     setError('');
     setSelectedKeys(new Set());
     try {
-      const res = await api.getExplorerObjects(bucket, tk);
+      const res = await api.getExplorerObjects(bucket, tk, prefix);
       setObjectsData(res);
     } catch (e: any) {
       setError(e.message);
@@ -268,16 +268,17 @@ export default function InfiniaExplorerPage() {
               </div>
               <div className="flex items-center gap-1">
                 {[
-                  { label: 'All', q: '' },
-                  { label: 'KV Blocks', q: 'bfloat16' },
-                  { label: 'Checkpoints', q: 'checkpoints/' },
-                  { label: 'Versioning', q: 'versioning-test/' },
+                  { label: 'All', q: '', serverPrefix: '' },
+                  { label: 'KV Blocks', q: 'bfloat16', serverPrefix: '' },
+                  { label: 'Checkpoints', q: 'checkpoints/', serverPrefix: 'checkpoints/' },
+                  { label: 'Versioning', q: 'versioning-test/', serverPrefix: 'versioning-test/' },
                 ].map((f) => (
                   <button
                     key={f.label}
                     onClick={() => {
                       setSearchQuery(f.q);
                       setSelectedKeys(new Set());
+                      if (selectedBucket) loadObjects(selectedBucket, tenantKey, f.serverPrefix);
                     }}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                       searchQuery === f.q

@@ -125,8 +125,12 @@ export const api = {
     req<any>('/checkpoints/versioning-test', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
 
   getExplorerBuckets: (tenant_key = 'tenant_a') => req<any>(`/explorer/buckets?tenant_key=${tenant_key}`),
-  getExplorerObjects: (bucket: string, tenant_key = 'tenant_a') =>
-    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?tenant_key=${tenant_key}`),
+  getExplorerObjects: (bucket: string, tenant_key = 'tenant_a', prefix = '') =>
+    req<any>(
+      `/explorer/buckets/${encodeURIComponent(bucket)}/objects?tenant_key=${tenant_key}${
+        prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
+      }`
+    ),
   deleteExplorerObject: (bucket: string, key: string, tenant_key = 'tenant_a') =>
     req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`, {
       method: 'DELETE',

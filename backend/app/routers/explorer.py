@@ -75,7 +75,7 @@ def list_explorer_objects(
     bucket: str,
     tenant_key: str = Query("tenant_a"),
     prefix: str = Query(""),
-    max_keys: int = Query(200, ge=1, le=1000),
+    max_keys: int = Query(1000, ge=1, le=1000),
 ):
     if _is_protected_bucket(bucket):
         raise HTTPException(status_code=403, detail=f"Isolation guardrail: bucket '{bucket}' belongs to another demo.")
