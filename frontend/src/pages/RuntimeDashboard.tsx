@@ -69,29 +69,70 @@ export default function RuntimeDashboard() {
     await load();
   };
 
-  // Insert explicit null breaks whenever there is an idle gap > 60s so stopped periods never draw fake curves
-  const chartData: any[] = [];
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i];
-    if (i > 0 && p.ts - points[i - 1].ts > 60) {
-      chartData.push({
-        ts: points[i - 1].ts + 1,
-        time: formatTime(points[i - 1].ts + 1),
+  // Group metrics into 3-second buckets so Tenant A and Tenant B share rows cleanly
+  // (preventing alternating tenant rows from breaking lines when connectNulls=false).
+  const bucketMap = new Map<number, any>();
+  for (const p of points) {
+    const bts = Math.floor(p.ts / 3) * 3;
+    if (!bucketMap.has(bts)) {
+      bucketMap.set(bts, {
+        ts: bts,
+        time: formatTime(bts),
         tenantA_p50: null,
         tenantA_p99: null,
         tenantB_p99: null,
         ttft_ms: null,
       });
     }
-    chartData.push({
-      ts: p.ts,
-      time: formatTime(p.ts),
-      tenantA_p50: p.tenant === 'tenant_a' ? p.s3_p50_ms : null,
-      tenantA_p99: p.tenant === 'tenant_a' ? p.s3_p99_ms : null,
-      tenantB_p99: p.tenant === 'tenant_b' ? p.s3_p99_ms : null,
-      ttft_ms: p.tenant === 'tenant_a' ? p.ttft_ms : null,
-      ops_per_sec: p.ops_per_sec,
-    });
+    const row = bucketMap.get(bts);
+    if (p.tenant === 'tenant_a') {
+      row.tenantA_p50 = p.s3_p50_ms;
+      row.tenantA_p99 = p.s3_p99_ms;
+      row.ttft_ms = p.ttft_ms;
+    } else if (p.tenant === 'tenant_b') {
+      row.tenantB_p99 = p.s3_p99_ms;
+    }
+  }
+
+  const sortedBuckets = Array.from(bucketMap.values()).sort((a, b) => a.ts - b.ts);
+  const chartData: any[] = [];
+  let lastA: { ts: number; p50: number; p99: number; ttft: number } | null = null;
+  let lastB: { ts: number; p99: number } | null = null;
+
+  for (let i = 0; i < sortedBuckets.length; i++) {
+    const row = { ...sortedBuckets[i] };
+
+    // Insert explicit null gap break if total chart has an idle gap > 60s
+    if (i > 0 && row.ts - sortedBuckets[i - 1].ts > 60) {
+      chartData.push({
+        ts: sortedBuckets[i - 1].ts + 3,
+        time: formatTime(sortedBuckets[i - 1].ts + 3),
+        tenantA_p50: null,
+        tenantA_p99: null,
+        tenantB_p99: null,
+        ttft_ms: null,
+      });
+      lastA = null;
+      lastB = null;
+    }
+
+    if (row.tenantA_p50 !== null) {
+      lastA = { ts: row.ts, p50: row.tenantA_p50, p99: row.tenantA_p99, ttft: row.ttft_ms };
+    } else if (lastA && row.ts - lastA.ts <= 15) {
+      // Carry across minor 3s bucket jitter while Tenant A is actively running
+      row.tenantA_p50 = lastA.p50;
+      row.tenantA_p99 = lastA.p99;
+      row.ttft_ms = lastA.ttft;
+    }
+
+    if (row.tenantB_p99 !== null) {
+      lastB = { ts: row.ts, p99: row.tenantB_p99 };
+    } else if (lastB && row.ts - lastB.ts <= 15) {
+      // Carry across minor 3s bucket jitter while Tenant B is actively running
+      row.tenantB_p99 = lastB.p99;
+    }
+
+    chartData.push(row);
   }
 
   // Filter & space out event markers so labels never pile up into an unreadable stack
@@ -345,7 +386,7 @@ export default function RuntimeDashboard() {
                 <Legend />
                 <Line type="linear" dataKey="tenantA_p50" name="Tenant A S3 p50" stroke="#2563eb" dot={false} strokeWidth={2} connectNulls={false} />
                 <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} connectNulls={false} />
-                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2} connectNulls={false} />
+                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2.5} connectNulls={false} />
                 <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} connectNulls={false} />
                 {visibleMarkers.slice(-10).map((ev) => (
                   <ReferenceLine
