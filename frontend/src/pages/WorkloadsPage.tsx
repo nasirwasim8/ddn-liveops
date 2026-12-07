@@ -395,11 +395,11 @@ export default function WorkloadsPage() {
                     disabled={worker?.running}
                     onChange={(e) => (slot === 'tenant_a' ? setProfileA(e.target.value) : setProfileB(e.target.value))}
                     className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm text-slate-700 disabled:opacity-50"
-                    title="Prompt size & bounded KV-cache storage cap"
+                    title="Select inference prompt size"
                   >
-                    <option value="small">Prompt: Small (~1 GB cap)</option>
-                    <option value="medium">Prompt: Medium (~3 GB cap)</option>
-                    <option value="large">Prompt: Large (~10 GB cap)</option>
+                    <option value="small">Prompt: Small (~150 tokens)</option>
+                    <option value="medium">Prompt: Medium (~450 tokens)</option>
+                    <option value="large">Prompt: Large (~900 tokens)</option>
                   </select>
                 )}
                 <button
