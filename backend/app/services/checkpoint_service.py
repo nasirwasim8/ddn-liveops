@@ -232,11 +232,14 @@ def run_s3_versioning_restore_test(tenant_key: str = "tenant_a") -> Dict[str, An
                 "message": "Infinia returned no VersionId — S3 versioning may not be active on this bucket/release.",
             }
 
-        # Point-in-time restore: copy v1 back as current object
-        s3.copy_object(
+        # Point-in-time restore: read v1 by VersionId and write it back as the latest version
+        # (avoids 0-byte self-copy edge case on some S3 servers when CopySource == destination key)
+        v1_bytes = s3.get_object(Bucket=bucket, Key=key, VersionId=v1_id)["Body"].read()
+        s3.put_object(
             Bucket=bucket,
             Key=key,
-            CopySource={"Bucket": bucket, "Key": key, "VersionId": v1_id},
+            Body=v1_bytes,
+            ContentType="application/json",
         )
         restored_body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8")
         matched = '"version": 1' in restored_body
