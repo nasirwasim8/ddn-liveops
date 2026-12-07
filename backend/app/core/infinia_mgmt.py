@@ -16,6 +16,13 @@ from app.core.config import TOKEN_PATH, load_config
 
 warnings.simplefilter("ignore", InsecureRequestWarning)
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
+
+
+def strip_ansi(text: str) -> str:
+    """Remove ANSI terminal escape sequences from redcli output."""
+    return _ANSI_RE.sub("", text or "").strip()
+
 
 def load_token() -> Dict[str, Any]:
     if TOKEN_PATH.exists():
@@ -124,7 +131,9 @@ def ssh_exec(command: str, timeout: int = 30) -> Tuple[int, str, str]:
         )
         _, stdout, stderr = client.exec_command(command, timeout=timeout)
         exit_code = stdout.channel.recv_exit_status()
-        return exit_code, stdout.read().decode(errors="replace"), stderr.read().decode(errors="replace")
+        out_clean = strip_ansi(stdout.read().decode(errors="replace"))
+        err_clean = strip_ansi(stderr.read().decode(errors="replace"))
+        return exit_code, out_clean, err_clean
     finally:
         client.close()
 
@@ -169,6 +178,9 @@ def redcli_service_create(svc_name: str, tenant: str, subtenant: str, admin_user
         f"-t {tenant} -s {subtenant} -V {vhost} -A {admin_user}"
     )
     rc, out, err = ssh_exec(cmd)
-    combined = out + err
+    combined = strip_ansi((out + "\n" + err).strip())
     ok = rc == 0 or "added" in combined.lower() or "already exists" in combined.lower()
-    return ok, combined[:250]
+    # Keep a clean summary line for UI display
+    lines = [ln.strip() for ln in combined.splitlines() if ln.strip()]
+    summary = lines[-1] if lines else f"Service '{svc_name}' created (vhost: {vhost})"
+    return ok, summary[:220]

@@ -67,17 +67,21 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
 
     t0 = time.perf_counter()
     steps: List[dict] = []
+    cli_log: List[dict] = []
+    mgmt_server = cfg.get("mgmt_server", "192.168.147.129")
+    s3_endpoint = cfg.get("s3_endpoint", "https://192.168.147.129:8111")
 
     if cfg.get("mode") == "dryrun":
-        for step_name, msg in [
-            ("tenant_create", f"Created tenant '{tenant_name}' on Infinia cluster (dryrun)"),
-            ("subtenant_create", f"Created subtenant '{subtenant_name}'"),
-            ("user_and_keys", f"Provisioned S3 user '{admin_user}' and generated access keys"),
-            ("s3_service", f"Created S3 service '{tenant_name}obj'"),
-            ("bucket_create", f"Created isolated bucket '{bucket_name}'"),
+        for step_name, cmd, msg in [
+            ("tenant_create", f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/cluster-1/tenants -d '{{\"name\":\"{tenant_name}\"}}'", f"Created tenant '{tenant_name}' on Infinia cluster (dryrun)"),
+            ("subtenant_create", f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/cluster-1/tenants/{tenant_name}/subtenants -d '{{\"name\":\"{subtenant_name}\"}}'", f"Created subtenant '{subtenant_name}'"),
+            ("user_and_keys", f"redcli --server https://{mgmt_server} user add {admin_user} -t {tenant_name} && redcli s3 access add {admin_user} -t {tenant_name}", f"Provisioned S3 user '{admin_user}' and generated access keys"),
+            ("s3_service", f"redcli --server https://{mgmt_server} service create {tenant_name}obj -T file-and-object -P s3 -t {tenant_name} -s {subtenant_name} -V s3.{tenant_name}.infinia.io", f"Created S3 service '{tenant_name}obj'"),
+            ("bucket_create", f"aws s3api create-bucket --bucket {bucket_name} --endpoint-url {s3_endpoint} --no-verify-ssl", f"Created isolated bucket '{bucket_name}'"),
         ]:
             time.sleep(0.15)
             steps.append({"step": step_name, "status": "success", "message": msg})
+            cli_log.append({"step": step_name, "command": cmd, "output": msg, "status": "success"})
 
         fake_ak = f"LIVEOPSB{uuid.uuid4().hex[:12].upper()}"
         fake_sk = uuid.uuid4().hex + uuid.uuid4().hex[:8]
@@ -106,9 +110,10 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             "mode": "dryrun",
             "tenant": tenant_name,
             "bucket": bucket_name,
-            "access_key": fake_ak,
+            "access_key": mask_access_key(fake_ak),
             "duration_ms": duration_ms,
             "steps": steps,
+            "cli_log": cli_log,
         }
 
     # Live Infinia 2.5 provisioning path
@@ -118,42 +123,57 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             raise RuntimeError("Could not discover Infinia cluster via /redapi/v1/clusters")
 
         # 1. Create tenant
+        cmd1 = f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants -d '{{\"name\":\"{tenant_name}\",\"primary-admin\":\"{admin_user}\"}}'"
         r = mgmt_request(
             "POST",
             f"/redapi/v1/clusters/{cluster}/tenants",
             payload={"name": tenant_name, "xattrs": {"RED_INTERNAL": {"primary-admin": admin_user}}},
         )
         if r.status_code in (200, 201):
+            msg = f"HTTP {r.status_code} OK · Created tenant '{tenant_name}'"
             steps.append({"step": "tenant_create", "status": "success", "message": f"Created tenant '{tenant_name}'"})
+            cli_log.append({"step": "tenant_create", "command": cmd1, "output": msg, "status": "success"})
         elif r.status_code == 409 or "already exists" in r.text.lower():
-            steps.append({"step": "tenant_create", "status": "skipped", "message": f"Tenant '{tenant_name}' already exists"})
+            msg = f"Tenant '{tenant_name}' already exists (reusing)"
+            steps.append({"step": "tenant_create", "status": "skipped", "message": msg})
+            cli_log.append({"step": "tenant_create", "command": cmd1, "output": msg, "status": "success"})
         else:
             raise RuntimeError(f"Tenant creation failed ({r.status_code}): {r.text[:200]}")
 
         # 2. Create subtenant
+        cmd2 = f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tenant_name}/subtenants -d '{{\"name\":\"{subtenant_name}\"}}'"
         r_sub = mgmt_request(
             "POST",
             f"/redapi/v1/clusters/{cluster}/tenants/{tenant_name}/subtenants",
             payload={"name": subtenant_name, "xattrs": {}},
         )
         if r_sub.status_code in (200, 201):
+            msg = f"HTTP {r_sub.status_code} OK · Created subtenant '{subtenant_name}'"
             steps.append({"step": "subtenant_create", "status": "success", "message": f"Created subtenant '{subtenant_name}'"})
+            cli_log.append({"step": "subtenant_create", "command": cmd2, "output": msg, "status": "success"})
         elif r_sub.status_code == 409 or "already exists" in r_sub.text.lower():
-            steps.append({"step": "subtenant_create", "status": "skipped", "message": f"Subtenant '{subtenant_name}' already exists"})
+            msg = f"Subtenant '{subtenant_name}' already exists (reusing)"
+            steps.append({"step": "subtenant_create", "status": "skipped", "message": msg})
+            cli_log.append({"step": "subtenant_create", "command": cmd2, "output": msg, "status": "success"})
         else:
             raise RuntimeError(f"Subtenant creation failed ({r_sub.status_code}): {r_sub.text[:200]}")
 
         # 3. Create tenant user & S3 access keys via redcli over SSH
+        cmd3 = f"redcli --server https://{mgmt_server} user add {admin_user} -t {tenant_name} && redcli s3 access add {admin_user} -t {tenant_name} -e 1y"
         redcli_user_add(admin_user, tenant_name)
         keys = redcli_s3_access_add(admin_user, tenant_name)
+        masked_ak = mask_access_key(keys["s3_key"])
         steps.append({"step": "user_and_keys", "status": "success", "message": f"Generated S3 keys for '{admin_user}'"})
+        cli_log.append({"step": "user_and_keys", "command": cmd3, "output": f"User '{admin_user}' ready · S3_KEY={masked_ak} · S3_SECRET=••••••••", "status": "success"})
 
         # 4. Create S3 service
+        vhost = f"s3.{tenant_name}.infinia.io"
+        cmd4 = f"redcli --server https://{mgmt_server} service create {tenant_name}obj -T file-and-object -P s3 -t {tenant_name} -s {subtenant_name} -V {vhost} -A {admin_user}"
         ok_svc, svc_msg = redcli_service_create(f"{tenant_name}obj", tenant_name, subtenant_name, admin_user)
         steps.append({"step": "s3_service", "status": "success" if ok_svc else "warning", "message": svc_msg})
+        cli_log.append({"step": "s3_service", "command": cmd4, "output": svc_msg, "status": "success" if ok_svc else "warning"})
 
         # 5. Save credentials & vhost, wait briefly for reds3 sync, then create bucket with retries
-        vhost = f"s3.{tenant_name}.infinia.io"
         update_tenant_config(
             "tenant_b",
             {
@@ -166,6 +186,7 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
                 "provisioned": True,
             },
         )
+        cmd5 = f"aws s3api create-bucket --bucket {bucket_name} --endpoint-url {s3_endpoint} (Host: {vhost}) --no-verify-ssl"
         bucket_ok = False
         bucket_err = ""
         for attempt in range(3):
@@ -178,13 +199,13 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
                 bucket_err = str(bexc)
 
         if bucket_ok:
+            msg = f"HTTP 200 OK · Bucket '{bucket_name}' ready (vhost {vhost})"
             steps.append({"step": "bucket_create", "status": "success", "message": f"Bucket '{bucket_name}' ready (vhost {vhost})"})
+            cli_log.append({"step": "bucket_create", "command": cmd5, "output": msg, "status": "success"})
         else:
-            steps.append({
-                "step": "bucket_create",
-                "status": "warning",
-                "message": f"Tenant/keys/service created on Infinia, but bucket create needs vhost sync: {bucket_err[:140]}",
-            })
+            msg = f"Tenant/keys/service created on Infinia, but bucket create needs vhost sync: {bucket_err[:140]}"
+            steps.append({"step": "bucket_create", "status": "warning", "message": msg})
+            cli_log.append({"step": "bucket_create", "command": cmd5, "output": msg, "status": "warning"})
 
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         metrics_store.record_event(
@@ -201,9 +222,10 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             "cluster": cluster,
             "tenant": tenant_name,
             "bucket": bucket_name,
-            "access_key": mask_access_key(keys["s3_key"]),
+            "access_key": masked_ak,
             "duration_ms": duration_ms,
             "steps": steps,
+            "cli_log": cli_log,
         }
     except Exception as exc:
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)

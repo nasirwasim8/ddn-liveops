@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Play, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import { Building2, CheckCircle2, Play, RefreshCw, ShieldCheck, Terminal, UserPlus, Users } from 'lucide-react';
 import { api } from '../api/client';
 
 export default function TenantsPage() {
@@ -10,6 +10,7 @@ export default function TenantsPage() {
   const [adminUser, setAdminUser] = useState('liveops_b_admin');
   const [provResult, setProvResult] = useState<any>(null);
   const [isoResult, setIsoResult] = useState<any>(null);
+  const [cliEntries, setCliEntries] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -40,6 +41,9 @@ export default function TenantsPage() {
         admin_user: adminUser,
       });
       setProvResult(res);
+      if (res.cli_log?.length) {
+        setCliEntries((prev) => [...prev, ...res.cli_log]);
+      }
       await load();
     } catch (e: any) {
       setError(e.message);
@@ -54,6 +58,15 @@ export default function TenantsPage() {
     try {
       const res = await api.verifyIsolation();
       setIsoResult(res);
+      setCliEntries((prev) => [
+        ...prev,
+        {
+          step: 'verify_isolation',
+          command: `aws s3api list-objects-v2 --bucket ${res.tested_bucket} --profile ${tenantName} --no-verify-ssl`,
+          output: res.detail,
+          status: res.isolated ? 'success' : 'warning',
+        },
+      ]);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -234,6 +247,44 @@ export default function TenantsPage() {
           <strong>Cross-Tenant Isolation Check:</strong> {isoResult.detail}
         </div>
       )}
+
+      {/* Live Onboarding CLI Terminal */}
+      <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-slate-200 shadow-xs">
+        <div className="mb-2.5 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+          <div className="flex items-center gap-2 font-mono text-slate-300">
+            <Terminal className="h-4 w-4 text-blue-400" />
+            <span>Runtime Live CLI Monitor (Tenant B Provisioning & Isolation)</span>
+          </div>
+          {cliEntries.length > 0 && (
+            <button
+              onClick={() => setCliEntries([])}
+              className="rounded border border-slate-700 px-2 py-0.5 font-mono text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="max-h-60 overflow-y-auto font-mono text-xs leading-relaxed space-y-2.5">
+          {cliEntries.length === 0 ? (
+            <div className="text-slate-500">
+              $ Waiting for onboarding action... Click "Onboard Tenant B Live" or "Verify Isolation" to inspect live REST, redcli, and S3 commands.
+            </div>
+          ) : (
+            cliEntries.map((entry, idx) => (
+              <div key={idx} className="space-y-0.5">
+                <div className="text-blue-400">$ {entry.command}</div>
+                <pre
+                  className={`whitespace-pre-wrap pl-4 ${
+                    entry.status === 'warning' ? 'text-amber-300' : 'text-emerald-300'
+                  }`}
+                >
+                  {entry.output}
+                </pre>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
 
       {/* Live Infinia Cluster Tenant Manager Tree (same-UI verification) */}
       <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">

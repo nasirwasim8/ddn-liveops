@@ -384,10 +384,10 @@ export default function RuntimeDashboard() {
                   }}
                 />
                 <Legend />
-                <Line type="linear" dataKey="tenantA_p50" name="Tenant A S3 p50" stroke="#2563eb" dot={false} strokeWidth={2} connectNulls={false} />
-                <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} connectNulls={false} />
-                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2.5} connectNulls={false} />
-                <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} connectNulls={false} />
+                <Line type="linear" dataKey="tenantA_p50" name="Tenant A S3 p50" stroke="#2563eb" dot={false} strokeWidth={2} isAnimationActive={false} connectNulls={false} />
+                <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} isAnimationActive={false} connectNulls={false} />
+                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2.5} isAnimationActive={false} connectNulls={false} />
+                <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} isAnimationActive={false} connectNulls={false} />
                 {visibleMarkers.slice(-10).map((ev) => (
                   <ReferenceLine
                     key={ev.id}
