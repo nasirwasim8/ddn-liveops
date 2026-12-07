@@ -1,13 +1,31 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileJson, History, RotateCcw, Timer } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Cpu,
+  FileJson,
+  History,
+  Power,
+  Rocket,
+  RotateCcw,
+  Save,
+  Timer,
+  Zap,
+} from 'lucide-react';
 import { api, CheckpointRun, formatTime } from '../api/client';
 
+type RecoveryMode = 'real' | 'fast';
+
 export default function CheckpointPage() {
+  const [mode, setMode] = useState<RecoveryMode>('real');
   const [runs, setRuns] = useState<CheckpointRun[]>([]);
   const [disclaimer, setDisclaimer] = useState('');
   const [latest, setLatest] = useState<any>(null);
+  const [step1Res, setStep1Res] = useState<any>(null);
+  const [step2Res, setStep2Res] = useState<any>(null);
+  const [step3Res, setStep3Res] = useState<any>(null);
   const [verResult, setVerResult] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
   const load = async () => {
@@ -24,8 +42,8 @@ export default function CheckpointPage() {
     load();
   }, []);
 
-  const runDrill = async () => {
-    setBusy(true);
+  const runFastDrill = async () => {
+    setBusy('fast');
     setError('');
     try {
       const res = await api.runCheckpoint('tenant_a');
@@ -34,40 +52,102 @@ export default function CheckpointPage() {
     } catch (e: any) {
       setError(e.message);
     } finally {
-      setBusy(false);
+      setBusy(null);
+    }
+  };
+
+  const runRealStep1 = async () => {
+    setBusy('step1');
+    setError('');
+    setStep2Res(null);
+    setStep3Res(null);
+    try {
+      setStep1Res(await api.realCkptStep1('tenant_a'));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runRealStep2 = async () => {
+    setBusy('step2');
+    setError('');
+    try {
+      setStep2Res(await api.realCkptStep2('tenant_a'));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const runRealStep3 = async () => {
+    setBusy('step3');
+    setError('');
+    try {
+      const res = await api.realCkptStep3('tenant_a');
+      setStep3Res(res);
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
     }
   };
 
   const runVersioning = async () => {
-    setBusy(true);
+    setBusy('versioning');
     setError('');
     try {
       setVerResult(await api.runVersioningTest('tenant_a'));
     } catch (e: any) {
       setError(e.message);
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-          <RotateCcw className="h-5 w-5" />
-        </div>
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-              Application-Level Checkpoint & Restore
-            </h1>
-            <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
-              Application-Level Only
-            </span>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+            <RotateCcw className="h-5 w-5" />
           </div>
-          <p className="text-sm text-slate-500">
-            Save an inference checkpoint manifest to Infinia S3, stop & restart the workload, restore KV state, and validate native S3 Object Versioning.
-          </p>
+          <div>
+            <div className="flex items-center gap-2.5">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+                Application-Level Checkpoint & Restore
+              </h1>
+              <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                Application-Level Only
+              </span>
+            </div>
+            <p className="text-sm text-slate-500">
+              Choose full 3-step real GPU vLLM kill & restore (~60s) or fast S3 state drill (~2s), plus native S3 Object Versioning.
+            </p>
+          </div>
+        </div>
+
+        {/* Mode Switcher: Option A (Real 3-Step GPU) vs Option B (Fast S3 Drill) */}
+        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs">
+          <button
+            onClick={() => setMode('real')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'real' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5" /> Real GPU Recovery (3-Step)
+          </button>
+          <button
+            onClick={() => setMode('fast')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+              mode === 'fast' ? 'bg-blue-600 text-white shadow-xs' : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Zap className="h-3.5 w-3.5" /> Fast S3 State Drill
+          </button>
         </div>
       </div>
 
@@ -86,66 +166,170 @@ export default function CheckpointPage() {
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Card 1: Timed Checkpoint -> Kill -> Restore */}
-        <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
-          <div className="flex items-center gap-2">
-            <Timer className="h-5 w-5 text-blue-600" />
-            <h2 className="text-base font-semibold text-slate-900">1. App Checkpoint → Kill → Restore</h2>
-          </div>
-          <p className="text-sm text-slate-500">
-            Writes a JSON checkpoint manifest to <span className="font-mono text-xs text-blue-700">liveops-kv-a/checkpoints/</span>, stops Tenant A, restarts it, and reads back the checkpoint & KV tensors from Infinia S3.
-          </p>
-          <button
-            disabled={busy}
-            onClick={runDrill}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
-          >
-            <RotateCcw className="h-4 w-4" />
-            {busy ? 'Running Timed Drill...' : 'Run Checkpoint → Kill → Restore'}
-          </button>
-
-          {latest && (
-            <div className="space-y-3 pt-1">
-              <div className="grid grid-cols-3 gap-3 text-xs">
-                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                  <div className="text-slate-500">Total RTO</div>
-                  <div className="mt-1 text-lg font-bold text-emerald-600">
-                    {Number(latest.total_rto_ms || 0).toFixed(2)} ms
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                  <div className="text-slate-500">Cold → Restored</div>
-                  <div className="mt-1 text-sm font-semibold text-blue-700">
-                    {Number(latest.cold_ttft_ms || 0).toFixed(0)} → {Number(latest.restored_ttft_ms || 0).toFixed(1)} ms
-                  </div>
-                </div>
-                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                  <div className="text-slate-500">KV Objects Indexed</div>
-                  <div className="mt-1 text-lg font-bold text-indigo-600">{latest.objects_saved}</div>
-                </div>
+        {/* Left Card: Selected Recovery Flow (Option A Real 3-Step OR Option B Fast Drill) */}
+        {mode === 'real' ? (
+          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-5 w-5 text-blue-600" />
+                <h2 className="text-base font-semibold text-slate-900">1. Real GPU vLLM Kill & Restore (3-Step)</h2>
               </div>
-
-              {/* Exact S3 File Path + Step Breakdown */}
-              <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs space-y-1.5">
-                <div className="flex items-center gap-1.5 font-semibold text-blue-800">
-                  <FileJson className="h-4 w-4 shrink-0" />
-                  <span>Checkpoint File Saved on Infinia S3 (inspect in Infinia Explorer):</span>
-                </div>
-                <div className="font-mono text-[11px] text-slate-800 break-all bg-white border border-blue-100 rounded px-2 py-1">
-                  {latest.s3_uri || `s3://liveops-kv-a/checkpoints/${latest.checkpoint_id}/manifest.json`}
-                </div>
-                <div className="grid grid-cols-2 gap-1 pt-1 text-[11px] text-slate-600">
-                  <span>1. Flush to S3: <strong>{Number(latest.flush_ms).toFixed(1)} ms</strong></span>
-                  <span>2. Stop Job: <strong>{Number(latest.stop_ms).toFixed(1)} ms</strong></span>
-                  <span>3. Restart Job: <strong>{Number(latest.restart_ms).toFixed(1)} ms</strong></span>
-                  <span>4. Restore S3: <strong>{Number(latest.restore_ms).toFixed(1)} ms</strong></span>
-                </div>
-              </div>
+              <span className="rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                ~60s Live GPU
+              </span>
             </div>
-          )}
-        </div>
+            <p className="text-xs text-slate-500">
+              Executes a genuine GPU server crash & recovery: indexes all persisted KV blocks in <span className="font-mono text-blue-700">liveops-kv-a</span>, terminates real <span className="font-mono">vLLM (:11010)</span> (wiping GPU VRAM), then restarts vLLM and times real KV restore from Infinia S3.
+            </p>
 
-        {/* Card 2: Native S3 Object Versioning Point-in-Time Restore */}
+            <div className="space-y-2.5">
+              {/* Step 1 */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">Step 1 · Snapshot KV State on Infinia S3</div>
+                  <div className="text-[11px] text-slate-500">Indexes persisted BFLOAT16 KV blocks & saves manifest</div>
+                </div>
+                <button
+                  disabled={busy !== null}
+                  onClick={runRealStep1}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {busy === 'step1' ? 'Saving...' : '1. Snapshot KV'}
+                </button>
+              </div>
+              {step1Res && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 space-y-1">
+                  <div>
+                    <strong>Saved:</strong> {step1Res.objects_saved} KV blocks ({step1Res.gb_saved} GB persisted on Infinia) in {step1Res.flush_ms} ms
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-700 break-all">{step1Res.s3_uri}</div>
+                </div>
+              )}
+
+              {/* Step 2 */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">Step 2 · Kill Real vLLM Server (:11010)</div>
+                  <div className="text-[11px] text-slate-500">Terminates GPU process & wipes 100% of GPU HBM KV cache</div>
+                </div>
+                <button
+                  disabled={busy !== null}
+                  onClick={runRealStep2}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  <Power className="h-3.5 w-3.5" />
+                  {busy === 'step2' ? 'Killing...' : '2. Kill vLLM'}
+                </button>
+              </div>
+              {step2Res && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  <strong>vLLM (:11010) Stopped</strong> ({step2Res.stop_ms} ms) — GPU Free:{' '}
+                  <strong>{step2Res.gpu?.memory_free_mib?.toLocaleString() || '—'} MiB</strong> (GPU HBM wiped; KV blocks remain safe on Infinia S3).
+                </div>
+              )}
+
+              {/* Step 3 */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">Step 3 · Restart vLLM & Restore from Infinia</div>
+                  <div className="text-[11px] text-slate-500">Reloads Llama-3.1-8B (~45–60s) & measures real restored TTFT</div>
+                </div>
+                <button
+                  disabled={busy !== null}
+                  onClick={runRealStep3}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <Rocket className="h-3.5 w-3.5" />
+                  {busy === 'step3' ? 'Restarting (~50s)...' : '3. Restart & Restore'}
+                </button>
+              </div>
+              {step3Res && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-900 space-y-1">
+                  <div className="font-semibold text-sm text-emerald-800">Real GPU Recovery Complete</div>
+                  <div className="grid grid-cols-3 gap-2 pt-1">
+                    <div className="rounded bg-white border border-emerald-200 p-2">
+                      <div className="text-[10px] text-slate-500">vLLM Reload</div>
+                      <div className="font-bold text-slate-900">{step3Res.restart_sec} s</div>
+                    </div>
+                    <div className="rounded bg-white border border-emerald-200 p-2">
+                      <div className="text-[10px] text-slate-500">Restored TTFT</div>
+                      <div className="font-bold text-blue-700">{Number(step3Res.restored_ttft_ms).toFixed(1)} ms</div>
+                    </div>
+                    <div className="rounded bg-white border border-emerald-200 p-2">
+                      <div className="text-[10px] text-slate-500">Total RTO</div>
+                      <div className="font-bold text-emerald-700">{(Number(step3Res.total_rto_ms) / 1000).toFixed(2)} s</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Timer className="h-5 w-5 text-blue-600" />
+                <h2 className="text-base font-semibold text-slate-900">1. Fast S3 State Drill (Quick Demo)</h2>
+              </div>
+              <span className="rounded-md bg-slate-100 border border-slate-200 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                ~2s Synthetic Loop
+              </span>
+            </div>
+            <p className="text-sm text-slate-500">
+              Quickly writes a checkpoint manifest to <span className="font-mono text-xs text-blue-700">liveops-kv-a/checkpoints/</span>, restarts the Tenant A load loop (without restarting vLLM), and times S3 readback.
+            </p>
+            <button
+              disabled={busy !== null}
+              onClick={runFastDrill}
+              className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+            >
+              <RotateCcw className="h-4 w-4" />
+              {busy === 'fast' ? 'Running Fast Drill...' : 'Run Fast Checkpoint → Restore Drill'}
+            </button>
+
+            {latest && (
+              <div className="space-y-3 pt-1">
+                <div className="grid grid-cols-3 gap-3 text-xs">
+                  <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                    <div className="text-slate-500">Total RTO</div>
+                    <div className="mt-1 text-lg font-bold text-emerald-600">
+                      {Number(latest.total_rto_ms || 0).toFixed(2)} ms
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                    <div className="text-slate-500">Cold → Restored</div>
+                    <div className="mt-1 text-sm font-semibold text-blue-700">
+                      {Number(latest.cold_ttft_ms || 0).toFixed(0)} → {Number(latest.restored_ttft_ms || 0).toFixed(1)} ms
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                    <div className="text-slate-500">KV Objects Indexed</div>
+                    <div className="mt-1 text-lg font-bold text-indigo-600">{latest.objects_saved}</div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs space-y-1.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-blue-800">
+                    <FileJson className="h-4 w-4 shrink-0" />
+                    <span>Checkpoint File Saved on Infinia S3 (inspect in Infinia Explorer):</span>
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-800 break-all bg-white border border-blue-100 rounded px-2 py-1">
+                    {latest.s3_uri || `s3://liveops-kv-a/checkpoints/${latest.checkpoint_id}/manifest.json`}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1 pt-1 text-[11px] text-slate-600">
+                    <span>1. Flush to S3: <strong>{Number(latest.flush_ms).toFixed(1)} ms</strong></span>
+                    <span>2. Stop Loop: <strong>{Number(latest.stop_ms).toFixed(1)} ms</strong></span>
+                    <span>3. Restart Loop: <strong>{Number(latest.restart_ms).toFixed(1)} ms</strong></span>
+                    <span>4. Restore S3: <strong>{Number(latest.restore_ms).toFixed(1)} ms</strong></span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Right Card: Native S3 Object Versioning Point-in-Time Restore */}
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex items-center gap-2">
             <History className="h-5 w-5 text-indigo-600" />
@@ -155,11 +339,12 @@ export default function CheckpointPage() {
             Proves native Infinia 2.5 S3 versioning: writes <span className="font-mono text-xs">v1</span> ("good"), overwrites with <span className="font-mono text-xs">v2</span> ("corrupted"), and restores <span className="font-mono text-xs">v1</span> point-in-time inside <span className="font-mono text-xs text-blue-700">liveops-kv-a/versioning-test/</span>.
           </p>
           <button
-            disabled={busy}
+            disabled={busy !== null}
             onClick={runVersioning}
             className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
           >
-            <History className="h-4 w-4" /> Run S3 Versioning Restore Test
+            <History className="h-4 w-4" />
+            {busy === 'versioning' ? 'Testing Versioning...' : 'Run S3 Versioning Restore Test'}
           </button>
 
           {verResult && (
@@ -204,25 +389,37 @@ export default function CheckpointPage() {
               <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="py-2.5 pr-4">Time</th>
+                  <th className="py-2.5 pr-4">Mode</th>
                   <th className="py-2.5 pr-4">Checkpoint File (in liveops-kv-a)</th>
                   <th className="py-2.5 pr-4">Flush</th>
-                  <th className="py-2.5 pr-4">Restore</th>
-                  <th className="py-2.5 pr-4">Total RTO</th>
-                  <th className="py-2.5">Cold → Restored TTFT</th>
+                  <th className="py-2.5 pr-4">Restore / TTFT</th>
+                  <th className="py-2.5">Total RTO</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {runs.map((r) => (
                   <tr key={r.id}>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-500">{formatTime(r.ts)}</td>
+                    <td className="py-2.5 pr-4">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          r.checkpoint_type === 'real_gpu_vllm_kv_state'
+                            ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {r.checkpoint_type === 'real_gpu_vllm_kv_state' ? 'Real GPU' : 'Fast Drill'}
+                      </span>
+                    </td>
                     <td className="py-2.5 pr-4 font-mono text-xs font-medium text-blue-700">
                       checkpoints/{r.checkpoint_id}/manifest.json
                     </td>
-                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.flush_ms).toFixed(2)} ms</td>
-                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.restore_ms).toFixed(2)} ms</td>
-                    <td className="py-2.5 pr-4 font-semibold text-emerald-600">{Number(r.total_rto_ms).toFixed(2)} ms</td>
-                    <td className="py-2.5 text-slate-700">
-                      {Number(r.cold_ttft_ms).toFixed(0)} → {Number(r.restored_ttft_ms).toFixed(2)} ms
+                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.flush_ms).toFixed(1)} ms</td>
+                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.restored_ttft_ms).toFixed(1)} ms</td>
+                    <td className="py-2.5 font-semibold text-emerald-600">
+                      {Number(r.total_rto_ms) >= 1000
+                        ? `${(Number(r.total_rto_ms) / 1000).toFixed(2)} s`
+                        : `${Number(r.total_rto_ms).toFixed(2)} ms`}
                     </td>
                   </tr>
                 ))}

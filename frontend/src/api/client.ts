@@ -123,6 +123,12 @@ export const api = {
     req<CheckpointRun>('/checkpoints/run', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
   runVersioningTest: (tenant_key = 'tenant_a') =>
     req<any>('/checkpoints/versioning-test', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
+  realCkptStep1: (tenant_key = 'tenant_a') =>
+    req<any>('/checkpoints/real/step1-snapshot', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
+  realCkptStep2: (tenant_key = 'tenant_a') =>
+    req<any>('/checkpoints/real/step2-kill', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
+  realCkptStep3: (tenant_key = 'tenant_a') =>
+    req<any>('/checkpoints/real/step3-restart', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
 
   getExplorerBuckets: (tenant_key = 'tenant_a') => req<any>(`/explorer/buckets?tenant_key=${tenant_key}`),
   getExplorerObjects: (bucket: string, tenant_key = 'tenant_a', prefix = '') =>
