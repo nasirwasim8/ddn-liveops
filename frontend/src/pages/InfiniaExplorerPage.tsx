@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Folder, HardDrive, RefreshCw, Trash2 } from 'lucide-react';
+import { Database, Folder, HardDrive, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 
 function formatBytes(bytes: number): string {
@@ -15,6 +15,7 @@ export default function InfiniaExplorerPage() {
   const [selectedBucket, setSelectedBucket] = useState<string>('');
   const [objectsData, setObjectsData] = useState<any>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
+  const [searchQuery, setSearchQuery] = useState('');
   const [tenantName, setTenantName] = useState('');
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -65,7 +66,10 @@ export default function InfiniaExplorerPage() {
   }, [tenantKey]);
 
   const canDelete = selectedBucket.startsWith('liveops-');
-  const allObjects: any[] = objectsData?.objects || [];
+  const rawObjects: any[] = objectsData?.objects || [];
+  const allObjects: any[] = searchQuery.trim()
+    ? rawObjects.filter((o) => o.key.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    : rawObjects;
   const allSelected = allObjects.length > 0 && selectedKeys.size === allObjects.length;
 
   const toggleSelectAll = () => {
@@ -245,6 +249,48 @@ export default function InfiniaExplorerPage() {
               )}
             </div>
           </div>
+
+          {/* Search & Quick Filter Bar */}
+          {rawObjects.length > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setSelectedKeys(new Set());
+                  }}
+                  placeholder="Search object key (e.g. checkpoints, versioning, bfloat16)..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-1">
+                {[
+                  { label: 'All', q: '' },
+                  { label: 'KV Blocks', q: 'bfloat16' },
+                  { label: 'Checkpoints', q: 'checkpoints/' },
+                  { label: 'Versioning', q: 'versioning-test/' },
+                ].map((f) => (
+                  <button
+                    key={f.label}
+                    onClick={() => {
+                      setSearchQuery(f.q);
+                      setSelectedKeys(new Set());
+                    }}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      searchQuery === f.q
+                        ? 'bg-blue-600 text-white'
+                        : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           {!objectsData || allObjects.length === 0 ? (
             <p className="py-8 text-center text-sm text-slate-500">

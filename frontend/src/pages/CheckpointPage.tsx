@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, History, RotateCcw, Timer } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileJson, History, RotateCcw, Timer } from 'lucide-react';
 import { api, CheckpointRun, formatTime } from '../api/client';
 
 export default function CheckpointPage() {
   const [runs, setRuns] = useState<CheckpointRun[]>([]);
   const [disclaimer, setDisclaimer] = useState('');
-  const [latest, setLatest] = useState<CheckpointRun | null>(null);
+  const [latest, setLatest] = useState<any>(null);
   const [verResult, setVerResult] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,7 +66,7 @@ export default function CheckpointPage() {
             </span>
           </div>
           <p className="text-sm text-slate-500">
-            Measure real recovery time: flush KV/inference state to Infinia S3, stop the service, restart, and restore.
+            Save an inference checkpoint manifest to Infinia S3, stop & restart the workload, restore KV state, and validate native S3 Object Versioning.
           </p>
         </div>
       </div>
@@ -86,14 +86,14 @@ export default function CheckpointPage() {
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* Stopwatch Drill */}
+        {/* Card 1: Timed Checkpoint -> Kill -> Restore */}
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex items-center gap-2">
             <Timer className="h-5 w-5 text-blue-600" />
-            <h2 className="text-base font-semibold text-slate-900">Timed Kill + Restart + Restore Drill</h2>
+            <h2 className="text-base font-semibold text-slate-900">1. App Checkpoint → Kill → Restore</h2>
           </div>
           <p className="text-sm text-slate-500">
-            Flushes Tenant A state manifest to Infinia S3, stops the workload, restarts it, restores state, and compares cold vs restored TTFT.
+            Writes a JSON checkpoint manifest to <span className="font-mono text-xs text-blue-700">liveops-kv-a/checkpoints/</span>, stops Tenant A, restarts it, and reads back the checkpoint & KV tensors from Infinia S3.
           </p>
           <button
             disabled={busy}
@@ -105,33 +105,54 @@ export default function CheckpointPage() {
           </button>
 
           {latest && (
-            <div className="grid grid-cols-2 gap-3 pt-2 text-xs sm:grid-cols-3">
-              <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                <div className="text-slate-500">Total RTO</div>
-                <div className="mt-1 text-xl font-bold text-emerald-600">{latest.total_rto_ms} ms</div>
-              </div>
-              <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                <div className="text-slate-500">Cold → Restored TTFT</div>
-                <div className="mt-1 text-sm font-semibold text-blue-700">
-                  {latest.cold_ttft_ms} → {latest.restored_ttft_ms} ms
+            <div className="space-y-3 pt-1">
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">Total RTO</div>
+                  <div className="mt-1 text-lg font-bold text-emerald-600">
+                    {Number(latest.total_rto_ms || 0).toFixed(2)} ms
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">Cold → Restored</div>
+                  <div className="mt-1 text-sm font-semibold text-blue-700">
+                    {Number(latest.cold_ttft_ms || 0).toFixed(0)} → {Number(latest.restored_ttft_ms || 0).toFixed(1)} ms
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+                  <div className="text-slate-500">KV Objects Indexed</div>
+                  <div className="mt-1 text-lg font-bold text-indigo-600">{latest.objects_saved}</div>
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-                <div className="text-slate-500">Speedup vs Cold</div>
-                <div className="mt-1 text-xl font-bold text-indigo-600">{latest.speedup_vs_cold}x</div>
+
+              {/* Exact S3 File Path + Step Breakdown */}
+              <div className="rounded-lg border border-blue-100 bg-blue-50/60 p-3 text-xs space-y-1.5">
+                <div className="flex items-center gap-1.5 font-semibold text-blue-800">
+                  <FileJson className="h-4 w-4 shrink-0" />
+                  <span>Checkpoint File Saved on Infinia S3 (inspect in Infinia Explorer):</span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-800 break-all bg-white border border-blue-100 rounded px-2 py-1">
+                  {latest.s3_uri || `s3://liveops-kv-a/checkpoints/${latest.checkpoint_id}/manifest.json`}
+                </div>
+                <div className="grid grid-cols-2 gap-1 pt-1 text-[11px] text-slate-600">
+                  <span>1. Flush to S3: <strong>{Number(latest.flush_ms).toFixed(1)} ms</strong></span>
+                  <span>2. Stop Job: <strong>{Number(latest.stop_ms).toFixed(1)} ms</strong></span>
+                  <span>3. Restart Job: <strong>{Number(latest.restart_ms).toFixed(1)} ms</strong></span>
+                  <span>4. Restore S3: <strong>{Number(latest.restore_ms).toFixed(1)} ms</strong></span>
+                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* S3 Object Versioning Point-in-Time Restore */}
+        {/* Card 2: Native S3 Object Versioning Point-in-Time Restore */}
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
           <div className="flex items-center gap-2">
             <History className="h-5 w-5 text-indigo-600" />
-            <h2 className="text-base font-semibold text-slate-900">S3 Object Versioning Restore Test</h2>
+            <h2 className="text-base font-semibold text-slate-900">2. Native S3 Object Versioning Restore</h2>
           </div>
           <p className="text-sm text-slate-500">
-            Validates S3 bucket versioning on Infinia 2.5 by writing v1, overwriting with v2, and restoring v1 point-in-time.
+            Proves native Infinia 2.5 S3 versioning: writes <span className="font-mono text-xs">v1</span> ("good"), overwrites with <span className="font-mono text-xs">v2</span> ("corrupted"), and restores <span className="font-mono text-xs">v1</span> point-in-time inside <span className="font-mono text-xs text-blue-700">liveops-kv-a/versioning-test/</span>.
           </p>
           <button
             disabled={busy}
@@ -143,19 +164,28 @@ export default function CheckpointPage() {
 
           {verResult && (
             <div
-              className={`rounded-lg border p-3.5 text-xs ${
+              className={`rounded-xl border p-4 text-xs space-y-2 ${
                 verResult.supported
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                   : 'border-amber-200 bg-amber-50 text-amber-900'
               }`}
             >
-              <div className="font-semibold">
-                {verResult.supported ? 'SUPPORTED' : 'NOT VERIFIED'} ({verResult.duration_ms} ms · {verResult.mode})
+              <div className="flex items-center gap-1.5 font-semibold text-sm">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                <span>
+                  {verResult.supported ? 'POINT-IN-TIME RESTORE VERIFIED' : 'NOT VERIFIED'} ({verResult.duration_ms} ms)
+                </span>
               </div>
-              <div className="mt-1">{verResult.message}</div>
+              <div>{verResult.message}</div>
+              {verResult.key && (
+                <div className="font-mono text-[11px] bg-white border border-emerald-200 rounded px-2 py-1 text-slate-800 break-all">
+                  s3://{verResult.bucket}/{verResult.key}
+                </div>
+              )}
               {verResult.v1_version_id && (
-                <div className="mt-1 font-mono text-[11px] text-slate-500">
-                  v1: {verResult.v1_version_id} · v2: {verResult.v2_version_id}
+                <div className="space-y-0.5 font-mono text-[11px] text-slate-600">
+                  <div>v1 (Restored Good): <strong className="text-emerald-700">{verResult.v1_version_id}</strong></div>
+                  <div>v2 (Overwritten): <strong className="text-slate-700">{verResult.v2_version_id}</strong></div>
                 </div>
               )}
             </div>
@@ -174,7 +204,7 @@ export default function CheckpointPage() {
               <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="py-2.5 pr-4">Time</th>
-                  <th className="py-2.5 pr-4">Checkpoint ID</th>
+                  <th className="py-2.5 pr-4">Checkpoint File (in liveops-kv-a)</th>
                   <th className="py-2.5 pr-4">Flush</th>
                   <th className="py-2.5 pr-4">Restore</th>
                   <th className="py-2.5 pr-4">Total RTO</th>
@@ -185,12 +215,14 @@ export default function CheckpointPage() {
                 {runs.map((r) => (
                   <tr key={r.id}>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-500">{formatTime(r.ts)}</td>
-                    <td className="py-2.5 pr-4 font-mono text-xs font-medium text-blue-700">{r.checkpoint_id}</td>
-                    <td className="py-2.5 pr-4 text-slate-700">{r.flush_ms} ms</td>
-                    <td className="py-2.5 pr-4 text-slate-700">{r.restore_ms} ms</td>
-                    <td className="py-2.5 pr-4 font-semibold text-emerald-600">{r.total_rto_ms} ms</td>
+                    <td className="py-2.5 pr-4 font-mono text-xs font-medium text-blue-700">
+                      checkpoints/{r.checkpoint_id}/manifest.json
+                    </td>
+                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.flush_ms).toFixed(2)} ms</td>
+                    <td className="py-2.5 pr-4 text-slate-700">{Number(r.restore_ms).toFixed(2)} ms</td>
+                    <td className="py-2.5 pr-4 font-semibold text-emerald-600">{Number(r.total_rto_ms).toFixed(2)} ms</td>
                     <td className="py-2.5 text-slate-700">
-                      {r.cold_ttft_ms} → {r.restored_ttft_ms} ms
+                      {Number(r.cold_ttft_ms).toFixed(0)} → {Number(r.restored_ttft_ms).toFixed(2)} ms
                     </td>
                   </tr>
                 ))}
