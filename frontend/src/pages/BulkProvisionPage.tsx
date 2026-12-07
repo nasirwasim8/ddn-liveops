@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { CheckCircle2, Layers, Play, Trash2, Upload } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, Download, Layers, Play, Plus, Trash2, Upload } from 'lucide-react';
 import { api } from '../api/client';
 
 const DEFAULT_CSV = `tenant,admin_user,subtenant
@@ -34,9 +34,51 @@ export default function BulkProvisionPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const tenantCount = useMemo(() => {
+    const lines = content
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (format === 'csv') {
+      return Math.max(0, lines.length - (lines[0]?.toLowerCase().startsWith('tenant') ? 1 : 0));
+    }
+    return lines.filter((l) => l.startsWith('- tenant:')).length;
+  }, [content, format]);
+
   const switchFormat = (fmt: 'csv' | 'yaml') => {
     setFormat(fmt);
     setContent(fmt === 'csv' ? DEFAULT_CSV : DEFAULT_YAML);
+  };
+
+  const insertMoreTenants = (count: number) => {
+    // Find highest existing numeric suffix in liveops-bulk-XX so new rows never collide
+    const matches = Array.from(content.matchAll(/liveops-bulk-(\d+)/g)).map((m) => parseInt(m[1], 10));
+    let nextNum = matches.length ? Math.max(...matches) + 1 : tenantCount + 1;
+
+    const additions: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const idx = String(nextNum + i).padStart(2, '0');
+      if (format === 'csv') {
+        additions.push(`liveops-bulk-${idx},bulk${idx}_admin,bulk${idx}-sub`);
+      } else {
+        additions.push(
+          `  - tenant: liveops-bulk-${idx}\n    admin_user: bulk${idx}_admin\n    subtenant: bulk${idx}-sub`
+        );
+      }
+    }
+    setContent((prev) => `${prev.trimEnd()}\n${additions.join('\n')}`);
+  };
+
+  const handleDownloadTemplate = () => {
+    const ext = format === 'csv' ? 'csv' : 'yaml';
+    const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'text/yaml;charset=utf-8';
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `liveops_bulk_tenants.${ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -90,7 +132,7 @@ export default function BulkProvisionPage() {
             <div className="flex items-center gap-2.5">
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">Bulk Provisioning Under Load</h1>
               <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
-                Multi-Tenant Stress Test
+                {tenantCount} Tenants Ready
               </span>
             </div>
             <p className="text-sm text-slate-500">
@@ -132,14 +174,37 @@ export default function BulkProvisionPage() {
             </button>
           </div>
 
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
-            <Upload className="h-3.5 w-3.5 text-blue-600" /> Upload File
-            <input type="file" accept=".csv,.yaml,.yml,.txt" onChange={handleFileUpload} className="hidden" />
-          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => insertMoreTenants(1)}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <Plus className="h-3.5 w-3.5" /> Insert +1 Tenant
+            </button>
+            <button
+              type="button"
+              onClick={() => insertMoreTenants(5)}
+              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+            >
+              <Plus className="h-3.5 w-3.5" /> Insert +5 More
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5 text-blue-600" /> Download Template
+            </button>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50">
+              <Upload className="h-3.5 w-3.5 text-blue-600" /> Upload File
+              <input type="file" accept=".csv,.yaml,.yml,.txt" onChange={handleFileUpload} className="hidden" />
+            </label>
+          </div>
         </div>
 
         <textarea
-          rows={8}
+          rows={9}
           value={content}
           onChange={(e) => setContent(e.target.value)}
           className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3.5 font-mono text-xs text-slate-900 focus:border-blue-500 focus:bg-white focus:outline-none"
@@ -152,7 +217,7 @@ export default function BulkProvisionPage() {
             className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
           >
             <Play className="h-4 w-4" />
-            {busy ? 'Provisioning Bulk Tenants...' : 'Run Bulk Provisioning Under Load'}
+            {busy ? 'Provisioning Bulk Tenants...' : `Run Bulk Provisioning (${tenantCount} Tenants)`}
           </button>
 
           <button
