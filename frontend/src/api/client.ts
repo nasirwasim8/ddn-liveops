@@ -104,10 +104,16 @@ export const api = {
       body: JSON.stringify({ model_path, gpu_mem }),
     }),
   stopVllm: (tenant_key = 'tenant_a') => req<any>(`/workloads/${tenant_key}/vllm/stop`, { method: 'POST' }),
-  startWorkload: (tenant_key: string, workload_mode = 's3_soak', interval_sec = 3, object_kb = 256) =>
+  startWorkload: (
+    tenant_key: string,
+    workload_mode = 's3_soak',
+    interval_sec = 3,
+    object_kb = 256,
+    prompt_profile = 'medium'
+  ) =>
     req<any>(`/workloads/${tenant_key}/start`, {
       method: 'POST',
-      body: JSON.stringify({ workload_mode, interval_sec, object_kb }),
+      body: JSON.stringify({ workload_mode, interval_sec, object_kb, prompt_profile }),
     }),
   stopWorkload: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/stop`, { method: 'POST' }),
   getLmcacheConfig: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/lmcache-config`),

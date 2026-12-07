@@ -27,6 +27,7 @@ router = APIRouter()
 
 class StartWorkloadRequest(BaseModel):
     workload_mode: str = "s3_soak"  # s3_soak | vllm_inference
+    prompt_profile: str = "medium"  # small | medium | large
     interval_sec: float = 3.0
     object_kb: int = 256
 
@@ -105,6 +106,7 @@ def start_workload(tenant_key: str, req: StartWorkloadRequest):
         workload_mode=req.workload_mode,
         interval_sec=req.interval_sec,
         object_kb=req.object_kb,
+        prompt_profile=req.prompt_profile,
     )
 
 

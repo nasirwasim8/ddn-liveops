@@ -40,17 +40,48 @@ SESSION_TOPICS = [
 ]
 
 
-def _build_realistic_prompt(session_id: int) -> str:
+PROMPT_PROFILES: Dict[str, Dict[str, Any]] = {
+    "small": {
+        "label": "Small (~150 tok · ~1 GB cap)",
+        "prefix_repeats": 1,
+        "context_blocks": 1,
+        "max_sessions": 40,
+    },
+    "medium": {
+        "label": "Medium (~450 tok · ~3 GB cap)",
+        "prefix_repeats": 2,
+        "context_blocks": 3,
+        "max_sessions": 80,
+    },
+    "large": {
+        "label": "Large (~900 tok · ~10 GB cap)",
+        "prefix_repeats": 2,
+        "context_blocks": 8,
+        "max_sessions": 120,
+    },
+}
+
+
+def _build_realistic_prompt(session_id: int, profile: str = "medium") -> str:
+    p = PROMPT_PROFILES.get(profile, PROMPT_PROFILES["medium"])
     topic = SESSION_TOPICS[session_id % len(SESSION_TOPICS)]
+    base_prefix = (
+        "You are a senior enterprise AI infrastructure and storage architect specializing in large-scale "
+        "LLM inference deployments on DDN Infinia object storage with vLLM and LMCache KV-cache tiering. "
+        "Analyze the production telemetry, multi-tenant SLA requirements, and storage architecture context. "
+        "Focus on how prefix caching, 256-token KV-cache chunk offloading from GPU HBM to high-throughput "
+        "NVMe object storage, and strict tenant isolation impact TTFT and p99 latency. "
+    ) * p["prefix_repeats"]
+
     filler_paragraphs = "\n".join(
         f"[Context Block {i + 1} · Session #{session_id}] Evaluating {topic}. "
         f"Workload profile #{session_id}-{i + 1}: batch_concurrency={8 + (session_id % 16)}, "
         f"target_p99_ttft_ms=250, kv_chunk_tokens=256, storage_tier=infinia_s3_nvme, "
-        f"erasure_coding=4+2, tenant_isolation=strict, verify_no_noisy_neighbour_dip=true."
-        for i in range(8)
+        f"erasure_coding=4+2, tenant_isolation=strict."
+        for i in range(p["context_blocks"])
     )
     return (
-        f"{SHARED_SYSTEM_PREFIX}\n\n"
+        f"{base_prefix}\n\n"
         f"=== Active Enterprise Session #{session_id} ===\n"
         f"{filler_paragraphs}\n\n"
         f"Summarize the top 2 storage and KV-cache takeaways for Session #{session_id} in 3 short bullet points."
@@ -72,6 +103,7 @@ class TenantWorkloadWorker:
         self._stop_event = threading.Event()
         self.running = False
         self.workload_mode = "s3_soak"  # "s3_soak" | "vllm_inference"
+        self.prompt_profile = "medium"  # "small" | "medium" | "large"
         self.interval_sec = 3.0
         self.object_kb = 256
         self.ops_per_tick = 6
@@ -83,10 +115,17 @@ class TenantWorkloadWorker:
         self._session_counter = 0
         self._recent_sessions: List[int] = []
 
-    def start(self, workload_mode: str = "s3_soak", interval_sec: float = 3.0, object_kb: int = 256) -> Dict[str, Any]:
+    def start(
+        self,
+        workload_mode: str = "s3_soak",
+        interval_sec: float = 3.0,
+        object_kb: int = 256,
+        prompt_profile: str = "medium",
+    ) -> Dict[str, Any]:
         if self.running:
             return self.status()
         self.workload_mode = workload_mode
+        self.prompt_profile = prompt_profile if prompt_profile in PROMPT_PROFILES else "medium"
         self.interval_sec = max(1.0, float(interval_sec))
         self.object_kb = max(16, min(4096, int(object_kb)))
         self._stop_event.clear()
@@ -128,6 +167,7 @@ class TenantWorkloadWorker:
             "vllm_port": tcfg.get("vllm_port"),
             "running": self.running,
             "workload_mode": self.workload_mode,
+            "prompt_profile": self.prompt_profile,
             "interval_sec": self.interval_sec,
             "object_kb": self.object_kb,
             "started_at": self.started_at,
@@ -261,17 +301,16 @@ class TenantWorkloadWorker:
         model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
         url = f"http://127.0.0.1:{port}/v1/chat/completions"
 
-        # 50% new unique session (continuously writes new ~32 MB full KV blocks to Infinia S3),
-        # 50% recent session reuse (exercises real LMCache KV-cache HIT reads from Infinia S3).
-        if not self._recent_sessions or random.random() < 0.55:
+        # Bounded session pool prevents unbounded bucket growth on a 500 GB lab Infinia VM:
+        # grows up to max_sessions (~1-10 GB depending on profile), then reuses sessions for steady-state KV hits.
+        max_sessions = PROMPT_PROFILES.get(self.prompt_profile, PROMPT_PROFILES["medium"])["max_sessions"]
+        if len(self._recent_sessions) < max_sessions and (not self._recent_sessions or random.random() < 0.55):
             self._session_counter += 1
             sid = self._session_counter
             self._recent_sessions.append(sid)
-            if len(self._recent_sessions) > 12:
-                self._recent_sessions.pop(0)
         else:
             sid = random.choice(self._recent_sessions)
-        prompt = _build_realistic_prompt(sid)
+        prompt = _build_realistic_prompt(sid, self.prompt_profile)
 
         t0 = time.perf_counter()
         first_token_time: Optional[float] = None
