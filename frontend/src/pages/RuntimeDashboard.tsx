@@ -53,7 +53,8 @@ export default function RuntimeDashboard() {
       if (tenantAWorker?.running) {
         await api.stopWorkload('tenant_a');
       } else {
-        await api.startWorkload('tenant_a', 's3_soak', 3, 256);
+        const preferredMode = health?.vllm?.tenant_a?.status === 'running' ? 'vllm_inference' : 's3_soak';
+        await api.startWorkload('tenant_a', preferredMode, 3, 256);
       }
       await load();
     } finally {

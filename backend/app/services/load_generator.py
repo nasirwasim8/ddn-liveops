@@ -19,21 +19,42 @@ import requests
 from app.core.config import ensure_bucket, get_s3_client, get_tenant_config, load_config
 from app.core.metrics_store import metrics_store
 
-SAMPLE_PROMPTS = [
-    (
-        "You are an enterprise storage architect. Summarize the key operational requirements "
-        "for running multi-tenant LLM inference on DDN Infinia object storage with LMCache KV offload, "
-        "covering tenant isolation, p99 time-to-first-token stability, and recovery time objectives."
-    ),
-    (
-        "Explain how prefix caching and KV-cache tiering from GPU HBM to high-throughput object storage "
-        "reduce prefill latency for long-context enterprise RAG and multi-turn customer support workloads."
-    ),
-    (
-        "Compare noisy-neighbour performance isolation strategies when two inference services share "
-        "an object storage cluster under continuous 24-hour soak load and concurrent administrative tasks."
-    ),
+SHARED_SYSTEM_PREFIX = (
+    "You are a senior enterprise AI infrastructure and storage architect specializing in large-scale "
+    "LLM inference deployments on DDN Infinia object storage with vLLM and LMCache KV-cache tiering. "
+    "Analyze the following production telemetry, multi-tenant SLA requirements, and storage architecture "
+    "context carefully. Focus on how prefix caching, 256-token KV-cache chunk offloading from GPU HBM "
+    "to high-throughput NVMe object storage, and strict tenant isolation impact time-to-first-token (TTFT), "
+    "p99 tail latency, and recovery time objectives during 24-hour continuous endurance runs, live tenant "
+    "onboarding, concurrent multi-tenant workloads, and administrative control-plane operations. "
+    "Always provide structured, concise engineering guidance grounded in real storage and GPU metrics. "
+) * 2  # ~260+ tokens shared prefix -> guaranteed full 256-token (~32 MB) reusable KV block
+
+SESSION_TOPICS = [
+    "multi-tenant RAG ingestion pipeline with 128K context windows, concurrent embedding refresh, and NVMe flash tiering across 7 Infinia storage nodes",
+    "autonomous coding agent workflow with deep multi-turn tool calls, repository file injections, subagent branching, and 95% prefix cache reuse",
+    "enterprise customer support copilot handling 500 concurrent long-context call transcripts, compliance audit logging, and strict p99 TTFT SLAs",
+    "financial risk analysis assistant querying quarterly filings, market tick history, and policy documents with S3 object versioning enabled",
+    "retail supply-chain forecasting agent processing real-time inventory events, warehouse telemetry, and seasonal demand simulations",
+    "healthcare clinical summarization service enforcing per-tenant bucket isolation, zero-downtime onboarding, and deterministic tail latency",
 ]
+
+
+def _build_realistic_prompt(session_id: int) -> str:
+    topic = SESSION_TOPICS[session_id % len(SESSION_TOPICS)]
+    filler_paragraphs = "\n".join(
+        f"[Context Block {i + 1} · Session #{session_id}] Evaluating {topic}. "
+        f"Workload profile #{session_id}-{i + 1}: batch_concurrency={8 + (session_id % 16)}, "
+        f"target_p99_ttft_ms=250, kv_chunk_tokens=256, storage_tier=infinia_s3_nvme, "
+        f"erasure_coding=4+2, tenant_isolation=strict, verify_no_noisy_neighbour_dip=true."
+        for i in range(8)
+    )
+    return (
+        f"{SHARED_SYSTEM_PREFIX}\n\n"
+        f"=== Active Enterprise Session #{session_id} ===\n"
+        f"{filler_paragraphs}\n\n"
+        f"Summarize the top 2 storage and KV-cache takeaways for Session #{session_id} in 3 short bullet points."
+    )
 
 
 def _percentile(values: List[float], p: float) -> float:
@@ -59,6 +80,8 @@ class TenantWorkloadWorker:
         self.last_error: Optional[str] = None
         self.total_ops = 0
         self._key_ring: List[str] = []
+        self._session_counter = 0
+        self._recent_sessions: List[int] = []
 
     def start(self, workload_mode: str = "s3_soak", interval_sec: float = 3.0, object_kb: int = 256) -> Dict[str, Any]:
         if self.running:
@@ -232,12 +255,23 @@ class TenantWorkloadWorker:
         }
 
     def _tick_vllm(self) -> Dict[str, Any]:
-        """Real streaming inference request to per-tenant vLLM + LMCache endpoint."""
+        """Real streaming inference request to per-tenant vLLM + LMCache endpoint with realistic long prompts."""
         tcfg = get_tenant_config(self.tenant_key)
         port = tcfg.get("vllm_port", 11010)
         model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
         url = f"http://127.0.0.1:{port}/v1/chat/completions"
-        prompt = random.choice(SAMPLE_PROMPTS)
+
+        # 50% new unique session (continuously writes new ~32 MB full KV blocks to Infinia S3),
+        # 50% recent session reuse (exercises real LMCache KV-cache HIT reads from Infinia S3).
+        if not self._recent_sessions or random.random() < 0.55:
+            self._session_counter += 1
+            sid = self._session_counter
+            self._recent_sessions.append(sid)
+            if len(self._recent_sessions) > 12:
+                self._recent_sessions.pop(0)
+        else:
+            sid = random.choice(self._recent_sessions)
+        prompt = _build_realistic_prompt(sid)
 
         t0 = time.perf_counter()
         first_token_time: Optional[float] = None
@@ -278,16 +312,19 @@ class TenantWorkloadWorker:
         tok_s = token_chunks / decode_s if token_chunks else 0.0
         self.total_ops += 1
 
-        # Quick S3 probe on the tenant's bucket alongside inference
+        # Run 5 quick S3 probes on the tenant's bucket so p50 (median) and p99 (tail) are genuinely distinct
         s3_p50 = 0.0
         s3_p99 = 0.0
         try:
             s3 = get_s3_client(self.tenant_key)
             bucket = tcfg["bucket"]
-            p0 = time.perf_counter()
-            s3.list_objects_v2(Bucket=bucket, MaxKeys=10)
-            s3_p50 = (time.perf_counter() - p0) * 1000.0
-            s3_p99 = s3_p50
+            probe_ms: List[float] = []
+            for _ in range(5):
+                p0 = time.perf_counter()
+                s3.list_objects_v2(Bucket=bucket, MaxKeys=10)
+                probe_ms.append((time.perf_counter() - p0) * 1000.0)
+            s3_p50 = statistics.median(probe_ms)
+            s3_p99 = _percentile(probe_ms, 99)
         except Exception:
             pass
 
