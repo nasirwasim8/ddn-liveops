@@ -14,13 +14,17 @@ export default function InfiniaExplorerPage() {
   const [buckets, setBuckets] = useState<any[]>([]);
   const [selectedBucket, setSelectedBucket] = useState<string>('');
   const [objectsData, setObjectsData] = useState<any>(null);
+  const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [tenantName, setTenantName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
 
   const loadBuckets = async (tk: 'tenant_a' | 'tenant_b' = tenantKey) => {
     setLoading(true);
     setError('');
+    setSelectedKeys(new Set());
     try {
       const res = await api.getExplorerBuckets(tk);
       setBuckets(res.buckets || []);
@@ -45,6 +49,7 @@ export default function InfiniaExplorerPage() {
     if (!bucket) return;
     setLoading(true);
     setError('');
+    setSelectedKeys(new Set());
     try {
       const res = await api.getExplorerObjects(bucket, tk);
       setObjectsData(res);
@@ -59,13 +64,57 @@ export default function InfiniaExplorerPage() {
     loadBuckets(tenantKey);
   }, [tenantKey]);
 
+  const canDelete = selectedBucket.startsWith('liveops-');
+  const allObjects: any[] = objectsData?.objects || [];
+  const allSelected = allObjects.length > 0 && selectedKeys.size === allObjects.length;
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedKeys(new Set());
+    } else {
+      setSelectedKeys(new Set(allObjects.map((o) => o.key)));
+    }
+  };
+
+  const toggleRow = (key: string) => {
+    setSelectedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const handleDeleteObj = async (key: string) => {
     if (!selectedBucket) return;
+    setStatusMsg('');
     try {
       await api.deleteExplorerObject(selectedBucket, key, tenantKey);
       await loadObjects(selectedBucket, tenantKey);
     } catch (e: any) {
       setError(e.message);
+    }
+  };
+
+  const handleDeleteSelected = async () => {
+    if (!selectedBucket || selectedKeys.size === 0) return;
+    setDeleting(true);
+    setError('');
+    setStatusMsg('');
+    try {
+      const deleteAll = allSelected && allObjects.length >= 200;
+      const res = await api.deleteExplorerBatch(
+        selectedBucket,
+        Array.from(selectedKeys),
+        deleteAll,
+        tenantKey
+      );
+      setStatusMsg(`Deleted ${res.deleted_count} object(s) from '${selectedBucket}'.`);
+      await loadObjects(selectedBucket, tenantKey);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -121,6 +170,9 @@ export default function InfiniaExplorerPage() {
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-3.5 text-sm text-rose-700">{error}</div>
       )}
+      {statusMsg && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm text-emerald-800">{statusMsg}</div>
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* Buckets List */}
@@ -140,6 +192,7 @@ export default function InfiniaExplorerPage() {
                     key={b.name}
                     onClick={() => {
                       setSelectedBucket(b.name);
+                      setStatusMsg('');
                       loadObjects(b.name, tenantKey);
                     }}
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
@@ -171,17 +224,29 @@ export default function InfiniaExplorerPage() {
                 </span>
               )}
             </div>
-            {selectedBucket && (
-              <button
-                onClick={() => loadObjects(selectedBucket, tenantKey)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {canDelete && selectedKeys.size > 0 && (
+                <button
+                  disabled={deleting}
+                  onClick={handleDeleteSelected}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {deleting ? 'Deleting...' : `Delete Selected (${selectedKeys.size})`}
+                </button>
+              )}
+              {selectedBucket && (
+                <button
+                  onClick={() => loadObjects(selectedBucket, tenantKey)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
+                </button>
+              )}
+            </div>
           </div>
 
-          {!objectsData || objectsData.objects?.length === 0 ? (
+          {!objectsData || allObjects.length === 0 ? (
             <p className="py-8 text-center text-sm text-slate-500">
               No objects found in this bucket yet. Start inference or soak to see live KV-cache objects appear.
             </p>
@@ -190,6 +255,17 @@ export default function InfiniaExplorerPage() {
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs font-semibold uppercase text-slate-500">
                   <tr>
+                    {canDelete && (
+                      <th className="py-2.5 pr-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={allSelected}
+                          onChange={toggleSelectAll}
+                          title="Select all objects"
+                          className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                      </th>
+                    )}
                     <th className="py-2.5 pr-4">Object Key</th>
                     <th className="py-2.5 pr-4">Size</th>
                     <th className="py-2.5 pr-4">Last Modified</th>
@@ -197,10 +273,22 @@ export default function InfiniaExplorerPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {objectsData.objects.map((obj: any) => {
-                    const isKvTensor = obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
+                  {allObjects.map((obj: any) => {
+                    const isKvTensor =
+                      obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
+                    const checked = selectedKeys.has(obj.key);
                     return (
-                      <tr key={obj.key} className="hover:bg-slate-50/70">
+                      <tr key={obj.key} className={checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}>
+                        {canDelete && (
+                          <td className="py-2.5 pr-3">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleRow(obj.key)}
+                              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                            />
+                          </td>
+                        )}
                         <td className="py-2.5 pr-4">
                           <div className="flex items-center gap-2">
                             {isKvTensor && (
@@ -218,7 +306,7 @@ export default function InfiniaExplorerPage() {
                           {obj.last_modified ? new Date(obj.last_modified).toLocaleString() : '—'}
                         </td>
                         <td className="py-2.5 text-right">
-                          {selectedBucket.startsWith('liveops-') && (
+                          {canDelete && (
                             <button
                               onClick={() => handleDeleteObj(obj.key)}
                               title="Delete object"

@@ -125,6 +125,11 @@ export const api = {
     req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`, {
       method: 'DELETE',
     }),
+  deleteExplorerBatch: (bucket: string, keys: string[], delete_all = false, tenant_key = 'tenant_a') =>
+    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/delete-batch?tenant_key=${tenant_key}`, {
+      method: 'POST',
+      body: JSON.stringify({ keys, delete_all }),
+    }),
 
   resetEnv: (clear_tenant_a_metrics = false, delete_tenant_b_objects = true) =>
     req<any>('/reset', {

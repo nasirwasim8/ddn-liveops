@@ -3,9 +3,10 @@ Infinia Explorer Router (copied/adapted cleanly from Infinia 101, 100% isolated)
 - Lists buckets for Tenant A / Tenant B (explicitly hides other demo buckets like ddn-kv-cache-01).
 - Browses objects (e.g. Llama-3.1-8B-Instruct BFLOAT16 KV tensors in liveops-kv-a) with size & timestamps.
 """
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
 
 from app.core.config import FORBIDDEN_BUCKETS, get_s3_client, get_tenant_config, load_config
 
@@ -143,5 +144,43 @@ def delete_explorer_object(bucket: str, key: str = Query(...), tenant_key: str =
         s3 = get_s3_client(tenant_key)
         s3.delete_object(Bucket=bucket, Key=key)
         return {"status": "deleted", "bucket": bucket, "key": key}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+class BatchDeleteRequest(BaseModel):
+    keys: List[str] = []
+    delete_all: bool = False
+
+
+@router.post("/explorer/buckets/{bucket}/delete-batch")
+def delete_explorer_batch(bucket: str, req: BatchDeleteRequest, tenant_key: str = Query("tenant_a")):
+    """Bulk-delete selected keys (or all objects) inside a 'liveops-*' bucket."""
+    if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Safety guardrail: bulk deletion is only permitted inside 'liveops-*' buckets (not '{bucket}').",
+        )
+    try:
+        s3 = get_s3_client(tenant_key)
+        deleted_count = 0
+        if req.delete_all:
+            while True:
+                resp = s3.list_objects_v2(Bucket=bucket, MaxKeys=1000)
+                contents = resp.get("Contents", [])
+                if not contents:
+                    break
+                batch = [{"Key": o["Key"]} for o in contents]
+                s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
+                deleted_count += len(batch)
+                if not resp.get("IsTruncated"):
+                    break
+        else:
+            keys = [k for k in req.keys if k]
+            for i in range(0, len(keys), 1000):
+                batch = [{"Key": k} for k in keys[i : i + 1000]]
+                s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
+                deleted_count += len(batch)
+        return {"status": "deleted", "bucket": bucket, "deleted_count": deleted_count}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
