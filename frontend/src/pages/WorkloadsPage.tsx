@@ -501,6 +501,31 @@ export default function WorkloadsPage() {
                           <strong className="text-slate-800">S3 Latency Telemetry:</strong> Runs 5 live S3 probes per tick against{' '}
                           <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-a'}</span> while LMCache is active to track real-time Infinia <strong>p50 / p99</strong> responsiveness.
                         </p>
+                        <div className="mt-2 rounded-md border border-blue-200/80 bg-white p-2.5 space-y-1">
+                          <div className="font-semibold text-blue-800">
+                            KV-Cache Block Size Formula (256-token BFLOAT16 chunk):
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-800">
+                            2 (K+V) × Layers × KV_Heads × Head_Dim × 2 B (BF16) × 256 tok
+                          </div>
+                          <div className="text-[11px] text-slate-600 space-y-0.5 pt-0.5">
+                            <div>
+                              • <strong className="text-slate-800">Llama 3.1 8B:</strong>{' '}
+                              <span className="font-mono">2 × 32 × 8 × 128 × 2 B × 256 = </span>
+                              <strong className="font-mono text-blue-700">32.0 MB / block</strong> (128 KB/tok)
+                            </div>
+                            <div>
+                              • <strong className="text-slate-800">Qwen 3 8B:</strong>{' '}
+                              <span className="font-mono">2 × 36 × 8 × 128 × 2 B × 256 = </span>
+                              <strong className="font-mono text-blue-700">36.0 MB / block</strong> (144 KB/tok)
+                            </div>
+                            <div>
+                              • <strong className="text-slate-800">Gemma 3 4B:</strong>{' '}
+                              <span className="font-mono">2 × 34 × 4 × 256 × 2 B × 256 = </span>
+                              <strong className="font-mono text-blue-700">34.0 MB / block</strong> (136 KB/tok)
+                            </div>
+                          </div>
+                        </div>
                       </>
                     ) : mode === 'noisy_neighbor' ? (
                       <>
