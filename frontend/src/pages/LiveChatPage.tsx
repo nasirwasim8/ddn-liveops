@@ -532,8 +532,8 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                           }`}
                         >
                           {(m.prefill_tokens_saved || 0) > 0
-                            ? `${m.prefill_tokens_saved} / ${m.prompt_tokens} prompt tok skipped (${m.prefill_saved_pct}% saved) · ${m.total_tokens} total tok`
-                            : `${m.prompt_tokens} prompt tok computed · ${m.completion_tokens} out · ${m.total_tokens} total tok`}
+                            ? `${m.prefill_tokens_saved} / ${m.prompt_tokens} prompt tok KV-reused (${m.prefill_saved_pct}%) · ${m.prefill_tokens_computed} computed · ${m.completion_tokens} out · ${m.total_tokens} total`
+                            : `${m.prompt_tokens} prompt tok computed · ${m.completion_tokens} out · ${m.total_tokens} total`}
                         </span>
                       )}
 

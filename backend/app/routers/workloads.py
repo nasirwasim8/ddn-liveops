@@ -220,17 +220,20 @@ def live_chat_completion(req: LiveChatRequest):
         if speedup_vs_cold >= 1.3:
             is_cache_hit = True
 
-    # Real cached prompt tokens from vLLM usage if reported, else exact reused prefix token count on KV hit
+    # Real cached prompt tokens from vLLM usage if reported; otherwise align shared prefix
+    # to LMCache's real 256-token KV chunk boundary (never claiming an impossible 100% skip).
     details_obj = usage_data.get("prompt_tokens_details") or {}
     reported_cached = int(details_obj.get("cached_tokens") or 0) if isinstance(details_obj, dict) else 0
     if reported_cached > 0:
-        prefill_tokens_saved = min(prompt_tokens, reported_cached)
-    elif is_cache_hit and prompt_tokens > 0:
-        if req.previous_prompt_tokens and req.previous_prompt_tokens > 0:
-            prefill_tokens_saved = min(prompt_tokens, req.previous_prompt_tokens)
-        else:
-            # LMCache chunks in 256-token blocks
-            prefill_tokens_saved = (prompt_tokens // 256) * 256 if prompt_tokens >= 256 else prompt_tokens
+        prefill_tokens_saved = min(max(0, prompt_tokens - 1), reported_cached)
+    elif is_cache_hit and prompt_tokens >= 256:
+        shared_prefix = (
+            min(prompt_tokens - 1, req.previous_prompt_tokens)
+            if (req.previous_prompt_tokens and req.previous_prompt_tokens > 0)
+            else (prompt_tokens - 1)
+        )
+        # LMCache stores & retrieves KV blocks in exact 256-token BFLOAT16 chunks
+        prefill_tokens_saved = (shared_prefix // 256) * 256
     else:
         prefill_tokens_saved = 0
 
