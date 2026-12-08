@@ -5,6 +5,7 @@ import {
   Cpu,
   FileJson,
   History,
+  Info,
   Power,
   Rocket,
   RotateCcw,
@@ -391,9 +392,30 @@ export default function CheckpointPage() {
                   <th className="py-2.5 pr-4">Time</th>
                   <th className="py-2.5 pr-4">Mode</th>
                   <th className="py-2.5 pr-4">Checkpoint File (in liveops-kv-a)</th>
-                  <th className="py-2.5 pr-4">Flush</th>
-                  <th className="py-2.5 pr-4">Restore / TTFT</th>
-                  <th className="py-2.5">Total RTO</th>
+                  <th className="py-2.5 pr-4">
+                    <span
+                      className="inline-flex items-center gap-1 cursor-help"
+                      title="Flush: Time to index all persisted KV-cache blocks in liveops-kv-a and write the checkpoint manifest (manifest.json) to Infinia S3."
+                    >
+                      Flush <Info className="h-3.5 w-3.5 text-blue-500" />
+                    </span>
+                  </th>
+                  <th className="py-2.5 pr-4">
+                    <span
+                      className="inline-flex items-center gap-1 cursor-help"
+                      title="Restore / TTFT: First-token latency after restart as LMCache restores surviving KV-cache blocks from Infinia S3 (instead of cold prefill)."
+                    >
+                      Restore / TTFT <Info className="h-3.5 w-3.5 text-blue-500" />
+                    </span>
+                  </th>
+                  <th className="py-2.5">
+                    <span
+                      className="inline-flex items-center gap-1 cursor-help"
+                      title="Total RTO (Recovery Time Objective): Full end-to-end recovery time = Stop vLLM + Reload model into GPU VRAM + First restored token from Infinia S3."
+                    >
+                      Total RTO <Info className="h-3.5 w-3.5 text-blue-500" />
+                    </span>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

@@ -364,13 +364,18 @@ def real_step2_kill_vllm(tenant_key: str = "tenant_a") -> Dict[str, Any]:
     """Step 2: Stop workload loop and terminate the real vLLM GPU server (wiping GPU HBM)."""
     t0 = time.perf_counter()
     worker = load_manager.get(tenant_key)
-    if worker.running:
+    was_running = worker.running
+    prev_profile = worker.prompt_profile
+    if was_running:
         worker.stop()
     res = stop_liveops_vllm(tenant_key)
     stop_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    if tenant_key in _ACTIVE_REAL_CKPT:
-        _ACTIVE_REAL_CKPT[tenant_key]["stop_ms"] = stop_ms
+    if tenant_key not in _ACTIVE_REAL_CKPT:
+        _ACTIVE_REAL_CKPT[tenant_key] = {}
+    _ACTIVE_REAL_CKPT[tenant_key]["stop_ms"] = stop_ms
+    _ACTIVE_REAL_CKPT[tenant_key]["was_running"] = was_running
+    _ACTIVE_REAL_CKPT[tenant_key]["prompt_profile"] = prev_profile
 
     metrics_store.record_event(
         category="checkpoint",
@@ -466,9 +471,21 @@ def real_step3_restart_and_restore(tenant_key: str = "tenant_a") -> Dict[str, An
         tenant=tenant_key,
         duration_ms=total_rto_ms,
     )
+
+    # Automatically resume Tenant A continuous inference workload so the Runtime Dashboard resumes live plotting
+    worker = load_manager.get(tenant_key)
+    if not worker.running:
+        worker.start(
+            workload_mode="vllm_inference",
+            interval_sec=3.0,
+            object_kb=256,
+            prompt_profile=state.get("prompt_profile", "medium"),
+        )
+
     return {
         "step": 3,
         **record,
+        "workload_resumed": True,
         "restart_sec": round(restart_ms / 1000.0, 2),
         "vllm": get_vllm_status(tenant_key),
         "gpu": get_gpu_status(),
