@@ -199,7 +199,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
   const buildSystemMessage = () => ({
     role: 'system',
-    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a concise, helpful enterprise AI assistant running on Llama-3.1-8B-Instruct backed by DDN Infinia KV-cache storage. If the user asks about the reference document below, answer accurately from it; if the user asks any general knowledge or open-ended question unrelated to the document, answer directly and concisely from your own knowledge without refusing.\n\n${scenario.contextDoc}`,
+    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a concise, helpful enterprise AI assistant running on ${shortModelName} backed by DDN Infinia KV-cache storage. If the user asks about the reference document below, answer accurately from it; if the user asks any general knowledge or open-ended question unrelated to the document, answer directly and concisely from your own knowledge without refusing.\n\n${scenario.contextDoc}`,
   });
 
   const sendPrompt = async (
@@ -339,7 +339,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
               </span>
             </div>
             <p className="text-sm text-slate-500">
-              Chat directly with live Llama-3.1-8B-Instruct while Tenant A runs in the background — prove real KV-cache reuse and zero latency dip.
+              Chat directly with live {shortModelName} while Tenant A runs in the background — prove real KV-cache reuse and zero latency dip.
             </p>
           </div>
         </div>
@@ -477,7 +477,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                 <Bot className="h-6 w-6" />
               </div>
               <p className="text-sm font-semibold text-slate-800">
-                Ready to query live Llama-3.1-8B-Instruct on DDN Infinia
+                Ready to query live {shortModelName} on DDN Infinia
               </p>
               <p className="max-w-lg text-xs text-slate-500">
                 Click <strong>"1. Ask Initial Question (Cold Prefill)"</strong> above to process the enterprise document and offload its KV blocks to Infinia, then click <strong>Follow-Up #1</strong> or <strong>Re-run Same Question</strong> to see real KV-cache reuse — or type any custom question below.
@@ -582,7 +582,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                 <Bot className="h-4 w-4 animate-pulse" />
               </div>
               <div className="rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-2.5 text-xs font-medium text-blue-700 animate-pulse">
-                Llama-3.1-8B-Instruct is generating a live response on GPU (:11010)...
+                {shortModelName} is generating a live response on GPU (:11010)...
               </div>
             </div>
           )}
