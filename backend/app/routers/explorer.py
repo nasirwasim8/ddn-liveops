@@ -3,6 +3,7 @@ Infinia Explorer Router (copied/adapted cleanly from Infinia 101, 100% isolated)
 - Lists buckets for Tenant A / Tenant B (explicitly hides other demo buckets like ddn-kv-cache-01).
 - Browses objects (e.g. Llama-3.1-8B-Instruct BFLOAT16 KV tensors in liveops-kv-a) with size & timestamps.
 """
+import re
 import time
 from typing import List, Optional
 
@@ -211,13 +212,73 @@ def _purge_keys_with_versions(s3, bucket: str, target_keys: List[str]) -> int:
     return len(key_set)
 
 
+class CreateBucketRequest(BaseModel):
+    bucket_name: str
+    enable_versioning: bool = False
+    enable_object_lock: bool = False
+
+
+@router.post("/explorer/buckets")
+def create_explorer_bucket(req: CreateBucketRequest, tenant_key: str = Query("tenant_a")):
+    """Create a new S3 bucket directly on Infinia 2.5 with optional Versioning and Object Lock (WORM)."""
+    bname = (req.bucket_name or "").strip().lower()
+    if not re.match(r"^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$", bname):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid bucket name. Use 3–63 lowercase letters, numbers, or hyphens (e.g. liveops-demo-01).",
+        )
+    if _is_protected_bucket(bname):
+        raise HTTPException(status_code=403, detail=f"Bucket name '{bname}' is reserved.")
+
+    cfg = load_config()
+    t0 = time.perf_counter()
+    if cfg.get("mode") == "dryrun":
+        return {"status": "created", "bucket": bname, "versioning": req.enable_versioning, "object_lock": req.enable_object_lock, "duration_ms": 15.0}
+
+    try:
+        s3 = get_s3_client(tenant_key)
+        if req.enable_object_lock:
+            s3.create_bucket(Bucket=bname, ObjectLockEnabledForBucket=True)
+        else:
+            s3.create_bucket(Bucket=bname)
+
+        versioning_enabled = bool(req.enable_object_lock)
+        if req.enable_versioning and not req.enable_object_lock:
+            s3.put_bucket_versioning(Bucket=bname, VersioningConfiguration={"Status": "Enabled"})
+            versioning_enabled = True
+
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        flags = []
+        if versioning_enabled:
+            flags.append("Versioning")
+        if req.enable_object_lock:
+            flags.append("Object Lock")
+        flag_str = f" ({', '.join(flags)})" if flags else ""
+        metrics_store.record_event(
+            category="admin",
+            label=f"Created bucket '{bname}'{flag_str} ({dur_ms} ms)",
+            tenant=tenant_key,
+            duration_ms=dur_ms,
+            status="success",
+        )
+        return {
+            "status": "created",
+            "bucket": bname,
+            "versioning": versioning_enabled,
+            "object_lock": req.enable_object_lock,
+            "duration_ms": dur_ms,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.delete("/explorer/buckets/{bucket}")
 def delete_explorer_bucket(bucket: str, tenant_key: str = Query("tenant_a")):
-    """Permanently empty (all objects, versions, and delete markers) and delete a 'liveops-*' bucket."""
-    if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
+    """Permanently empty (all objects, versions, and delete markers) and delete a non-protected bucket."""
+    if _is_protected_bucket(bucket):
         raise HTTPException(
             status_code=403,
-            detail=f"Safety guardrail: bucket deletion is only permitted for 'liveops-*' buckets (not '{bucket}').",
+            detail=f"Safety guardrail: protected bucket '{bucket}' cannot be deleted.",
         )
     t0 = time.perf_counter()
     try:

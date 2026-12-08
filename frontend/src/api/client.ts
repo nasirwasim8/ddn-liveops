@@ -149,6 +149,16 @@ export const api = {
     req<any>('/checkpoints/real/step3-restart', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
 
   getExplorerBuckets: (tenant_key = 'tenant_a') => req<any>(`/explorer/buckets?tenant_key=${tenant_key}`),
+  createExplorerBucket: (
+    bucket_name: string,
+    enable_versioning = false,
+    enable_object_lock = false,
+    tenant_key = 'tenant_a'
+  ) =>
+    req<any>(`/explorer/buckets?tenant_key=${tenant_key}`, {
+      method: 'POST',
+      body: JSON.stringify({ bucket_name, enable_versioning, enable_object_lock }),
+    }),
   getExplorerObjects: (bucket: string, tenant_key = 'tenant_a', prefix = '', show_versions = false) =>
     req<any>(
       `/explorer/buckets/${encodeURIComponent(bucket)}/objects?tenant_key=${tenant_key}${

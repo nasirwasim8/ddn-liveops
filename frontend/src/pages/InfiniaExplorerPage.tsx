@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Database, Folder, HardDrive, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Database, Folder, HardDrive, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 
 function formatBytes(bytes: number): string {
@@ -23,6 +23,11 @@ export default function InfiniaExplorerPage() {
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [restoringVer, setRestoringVer] = useState<string | null>(null);
+  const [showNewBucketModal, setShowNewBucketModal] = useState(false);
+  const [newBucketName, setNewBucketName] = useState('');
+  const [newBucketVersioning, setNewBucketVersioning] = useState(false);
+  const [newBucketObjectLock, setNewBucketObjectLock] = useState(false);
+  const [creatingBucket, setCreatingBucket] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -164,6 +169,41 @@ export default function InfiniaExplorerPage() {
     }
   };
 
+  const handleCreateBucket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const bname = newBucketName.trim().toLowerCase();
+    if (!bname) return;
+    setCreatingBucket(true);
+    setError('');
+    setStatusMsg('');
+    try {
+      const res = await api.createExplorerBucket(
+        bname,
+        newBucketVersioning || newBucketObjectLock,
+        newBucketObjectLock,
+        tenantKey
+      );
+      setShowNewBucketModal(false);
+      setNewBucketName('');
+      setNewBucketVersioning(false);
+      setNewBucketObjectLock(false);
+      setStatusMsg(
+        `Created bucket '${res.bucket}' on Infinia${res.versioning ? ' (Versioning enabled)' : ''}${res.object_lock ? ' (Object Lock WORM)' : ''} in ${res.duration_ms} ms.`
+      );
+      const bRes = await api.getExplorerBuckets(tenantKey);
+      setBuckets(bRes.buckets || []);
+      setSelectedBucket(res.bucket);
+      setSearchQuery('');
+      setActivePrefix('');
+      setShowVersions(false);
+      await loadObjects(res.bucket, tenantKey, '', false);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setCreatingBucket(false);
+    }
+  };
+
   const handleDeleteBucket = async (bucket: string) => {
     if (!bucket) return;
     const confirmed = window.confirm(
@@ -254,6 +294,15 @@ export default function InfiniaExplorerPage() {
           >
             <RefreshCw className={`h-4 w-4 text-blue-600 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
+          <button
+            onClick={() => {
+              setError('');
+              setShowNewBucketModal(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 transition"
+          >
+            <Plus className="h-4 w-4" /> New Bucket
+          </button>
         </div>
       </div>
 
@@ -336,11 +385,11 @@ export default function InfiniaExplorerPage() {
                   <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
                 </button>
               )}
-              {selectedBucket && canDelete && (
+              {selectedBucket && (
                 <button
                   disabled={deleting}
                   onClick={() => handleDeleteBucket(selectedBucket)}
-                  title="Empty and permanently delete this liveops-* bucket"
+                  title="Empty and permanently delete this bucket"
                   className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> Delete Bucket
@@ -585,6 +634,82 @@ export default function InfiniaExplorerPage() {
           )}
         </div>
       </div>
+
+      {/* New Bucket Modal */}
+      {showNewBucketModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]">
+          <form
+            onSubmit={handleCreateBucket}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+          >
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">New Bucket</h2>
+              <p className="mt-0.5 text-xs text-slate-500">
+                Creates the bucket directly on Infinia for tenant{' '}
+                <strong className="font-mono text-slate-800">{tenantName || tenantKey}</strong>.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">Bucket Name</label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newBucketName}
+                disabled={creatingBucket}
+                onChange={(e) => setNewBucketName(e.target.value)}
+                placeholder="e.g. liveops-demo-01"
+                className="w-full rounded-lg border-2 border-blue-200 bg-slate-50 px-3.5 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newBucketVersioning || newBucketObjectLock}
+                  disabled={creatingBucket || newBucketObjectLock}
+                  onChange={(e) => setNewBucketVersioning(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Enable Versioning
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newBucketObjectLock}
+                  disabled={creatingBucket}
+                  onChange={(e) => {
+                    setNewBucketObjectLock(e.target.checked);
+                    if (e.target.checked) setNewBucketVersioning(true);
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                Enable Object Lock (WORM)
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={creatingBucket}
+                onClick={() => setShowNewBucketModal(false)}
+                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingBucket || !newBucketName.trim()}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50"
+              >
+                {creatingBucket ? 'Creating...' : 'Create Bucket'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }
