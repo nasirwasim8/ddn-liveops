@@ -44,7 +44,9 @@ class MetricsStore:
                     s3_p99_ms REAL DEFAULT 0,
                     ops_per_sec REAL DEFAULT 0,
                     throughput_mbps REAL DEFAULT 0,
-                    error_count INTEGER DEFAULT 0
+                    error_count INTEGER DEFAULT 0,
+                    cache_status TEXT DEFAULT '',
+                    session_id INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_metrics_ts_tenant ON metrics(ts, tenant);
 
@@ -84,6 +86,13 @@ class MetricsStore:
                 );
                 """
             )
+            # Seamless schema migration for existing SQLite databases
+            existing_cols = {r["name"] for r in conn.execute("PRAGMA table_info(metrics)").fetchall()}
+            if "cache_status" not in existing_cols:
+                conn.execute("ALTER TABLE metrics ADD COLUMN cache_status TEXT DEFAULT ''")
+            if "session_id" not in existing_cols:
+                conn.execute("ALTER TABLE metrics ADD COLUMN session_id INTEGER DEFAULT 0")
+
             cur = conn.execute("SELECT value FROM session_meta WHERE key = 'started_at'")
             if cur.fetchone() is None:
                 conn.execute(
@@ -115,6 +124,8 @@ class MetricsStore:
         throughput_mbps: float,
         error_count: int = 0,
         ts: Optional[float] = None,
+        cache_status: str = "",
+        session_id: int = 0,
     ) -> None:
         now = ts if ts is not None else time.time()
         with self._lock, self._connect() as conn:
@@ -122,8 +133,9 @@ class MetricsStore:
                 """
                 INSERT INTO metrics (
                     ts, tenant, workload_mode, ttft_ms, tokens_per_sec,
-                    s3_p50_ms, s3_p99_ms, ops_per_sec, throughput_mbps, error_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    s3_p50_ms, s3_p99_ms, ops_per_sec, throughput_mbps, error_count,
+                    cache_status, session_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -136,6 +148,8 @@ class MetricsStore:
                     round(ops_per_sec, 2),
                     round(throughput_mbps, 2),
                     error_count,
+                    cache_status,
+                    int(session_id or 0),
                 ),
             )
 
@@ -314,16 +328,68 @@ class MetricsStore:
         return {"metrics_deleted": m_del, "events_deleted": e_del, "checkpoints_deleted": c_del}
 
     def export_csv(self, hours: float = 24.0) -> str:
+        from datetime import datetime, timezone
+
         rows = self.query_metrics(hours=hours, max_points=100000)
         buf = io.StringIO()
+        raw_writer = csv.writer(buf)
+
+        # Compute executive summary statistics across the exported window
+        total_rows = len(rows)
+        total_errors = sum(int(r.get("error_count") or 0) for r in rows)
+        fulfilled_rows = [r for r in rows if int(r.get("error_count") or 0) == 0]
+        vllm_rows = [r for r in fulfilled_rows if str(r.get("workload_mode") or "").startswith("vllm_inference")]
+        soak_rows = [r for r in fulfilled_rows if str(r.get("workload_mode") or "").startswith("s3_soak")]
+
+        prefill_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_miss_prefill"]
+        reuse_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_hit_reuse"]
+        untagged_vllm = len(vllm_rows) - len(prefill_rows) - len(reuse_rows)
+
+        def _avg(items, field):
+            vals = [float(x.get(field) or 0) for x in items if float(x.get(field) or 0) > 0]
+            return round(sum(vals) / len(vals), 2) if vals else 0.0
+
+        tagged_vllm_total = len(prefill_rows) + len(reuse_rows)
+        reuse_pct = round((len(reuse_rows) / tagged_vllm_total) * 100.0, 1) if tagged_vllm_total else 0.0
+
+        raw_writer.writerow(["DDN INFINIA LIVE OPS — EXECUTION SUMMARY", f"Window: Last {hours}h"])
+        raw_writer.writerow(["Metric", "Value", "Notes"])
+        raw_writer.writerow(["Total Samples Recorded", total_rows, f"{len(fulfilled_rows)} fulfilled / {total_errors} errors"])
+        raw_writer.writerow(["vLLM Inference Requests Fulfilled", len(vllm_rows), "Live Llama-3.1-8B-Instruct streaming requests"])
+        raw_writer.writerow([
+            "  - Prefill Compute (KV Miss -> Offloaded to Infinia)",
+            len(prefill_rows),
+            f"Avg TTFT: {_avg(prefill_rows, 'ttft_ms')} ms (new sessions computing full prefill)",
+        ])
+        raw_writer.writerow([
+            "  - KV Cache Reused (KV Hit from Infinia)",
+            len(reuse_rows),
+            f"Avg TTFT: {_avg(reuse_rows, 'ttft_ms')} ms | KV Reuse Rate: {reuse_pct}%",
+        ])
+        if untagged_vllm > 0:
+            raw_writer.writerow([
+                "  - Earlier vLLM Requests (before cache tagging)",
+                untagged_vllm,
+                "Recorded prior to per-request cache_status tracking",
+            ])
+        raw_writer.writerow(["S3 KV-Chunk Soak Batches Fulfilled", len(soak_rows), "Direct S3 PUT/GET batches (6 ops/tick)"])
+        raw_writer.writerow(["Overall Avg S3 p50 / p99 (ms)", f"{_avg(fulfilled_rows, 's3_p50_ms')} / {_avg(fulfilled_rows, 's3_p99_ms')}", "Infinia S3 latency across all fulfilled samples"])
+        raw_writer.writerow([])
+
         fieldnames = [
-            "id", "ts", "tenant", "workload_mode", "ttft_ms", "tokens_per_sec",
-            "s3_p50_ms", "s3_p99_ms", "ops_per_sec", "throughput_mbps", "error_count",
+            "id", "timestamp_iso", "ts", "tenant", "workload_mode", "session_id", "cache_status",
+            "ttft_ms", "tokens_per_sec", "s3_p50_ms", "s3_p99_ms", "ops_per_sec", "throughput_mbps", "error_count",
         ]
         writer = csv.DictWriter(buf, fieldnames=fieldnames)
         writer.writeheader()
         for r in rows:
-            writer.writerow({k: r.get(k, "") for k in fieldnames})
+            ts_val = float(r.get("ts") or 0)
+            iso = datetime.fromtimestamp(ts_val, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC") if ts_val else ""
+            row_out = {k: r.get(k, "") for k in fieldnames if k != "timestamp_iso"}
+            row_out["timestamp_iso"] = iso
+            if not row_out.get("cache_status"):
+                row_out["cache_status"] = "s3_soak" if str(r.get("workload_mode") or "").startswith("s3_soak") else "vllm_inference"
+            writer.writerow(row_out)
         return buf.getvalue()
 
 

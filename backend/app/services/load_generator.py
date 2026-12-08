@@ -201,6 +201,8 @@ class TenantWorkloadWorker:
                     ops_per_sec=sample["ops_per_sec"],
                     throughput_mbps=sample["throughput_mbps"],
                     error_count=sample["error_count"],
+                    cache_status=sample.get("cache_status", ""),
+                    session_id=sample.get("session_id", 0),
                 )
             except Exception as exc:
                 self.last_error = str(exc)
@@ -292,6 +294,8 @@ class TenantWorkloadWorker:
             "ops_per_sec": round(ops_s, 2),
             "throughput_mbps": round(mbps, 2),
             "error_count": errors,
+            "cache_status": "s3_soak",
+            "session_id": 0,
         }
 
     def _tick_vllm(self) -> Dict[str, Any]:
@@ -308,8 +312,10 @@ class TenantWorkloadWorker:
             self._session_counter += 1
             sid = self._session_counter
             self._recent_sessions.append(sid)
+            cache_status = "kv_miss_prefill"
         else:
             sid = random.choice(self._recent_sessions)
+            cache_status = "kv_hit_reuse"
         prompt = _build_realistic_prompt(sid, self.prompt_profile)
 
         t0 = time.perf_counter()
@@ -377,6 +383,8 @@ class TenantWorkloadWorker:
             "ops_per_sec": round(1.0 / total_s, 2),
             "throughput_mbps": 0.0,
             "error_count": 0,
+            "cache_status": cache_status,
+            "session_id": sid,
         }
 
 
