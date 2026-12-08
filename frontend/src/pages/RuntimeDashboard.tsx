@@ -223,38 +223,60 @@ export default function RuntimeDashboard() {
           </div>
         </div>
 
-        {/* Summary Callout — Clear Inference Architecture Statement */}
-        <div className="rounded-r-xl border border-blue-100 border-l-4 border-l-blue-600 bg-blue-50/70 px-4 py-3 text-sm text-slate-700 space-y-1.5">
-          <div>
-            <strong className="font-semibold text-blue-700">Real Inference on Infinia:</strong>{' '}
-            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">vLLM</span>{' '}
-            serves{' '}
-            <span className="font-mono text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded px-1.5 py-0.5">
-              {health?.vllm?.tenant_a?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
-            </span>{' '}
-            (or <span className="font-mono text-xs text-slate-700">Llama-3.2-3B-Instruct</span>), and{' '}
-            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">LMCache</span>{' '}
-            reads/writes KV-cache blocks to DDN Infinia S3 (<span className="font-mono text-xs text-blue-700">liveops-kv-a</span> / <span className="font-mono text-xs text-blue-700">liveops-kv-b</span>).
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs text-slate-600">
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              <strong className="text-blue-700">Lab Host:</strong>{' '}
-              {health?.gpu?.available
-                ? `${health.gpu.name} (${Math.round(health.gpu.memory_total_mib / 1024)} GB VRAM)`
-                : 'Local Lab Workstation'}
-            </span>
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              <strong className="text-blue-700">Storage:</strong> Single-Node DDN Infinia 2.5 (S3)
-            </span>
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              vLLM Tenant A (:{health?.vllm?.tenant_a?.port || 11010}):{' '}
-              <strong className={health?.vllm?.tenant_a?.status === 'running' ? 'text-emerald-700' : 'text-slate-500'}>
+        {/* 3-Column Environment & Active Model Strip (consistent with Inference Workloads) */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-blue-100 border-l-4 border-l-blue-600 bg-white p-3.5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+                Inference Engine (vLLM + LMCache)
+              </span>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  health?.vllm?.tenant_a?.status === 'running'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                    : 'bg-slate-100 text-slate-500'
+                }`}
+              >
                 {health?.vllm?.tenant_a?.status === 'running' ? 'ONLINE' : 'STOPPED'}
-              </strong>
-            </span>
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              Mode: <strong className="font-mono text-blue-700">{tenantAWorker?.workload_mode || 's3_soak'}</strong>
-            </span>
+              </span>
+            </div>
+            <div
+              className="mt-1 font-mono text-sm font-bold text-slate-900 truncate"
+              title={health?.vllm?.tenant_a?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
+            >
+              {health?.vllm?.tenant_a?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              Port :{health?.vllm?.tenant_a?.port || 11010} · Mode:{' '}
+              <span className="font-mono text-blue-700">{tenantAWorker?.workload_mode || 's3_soak'}</span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Lab Host GPU
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900 truncate">
+              {health?.gpu?.available ? health.gpu.name : 'Local Lab Workstation'}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              {health?.gpu?.available
+                ? `${Math.round(health.gpu.memory_total_mib / 1024)} GB VRAM · ${health.gpu.memory_free_mib.toLocaleString()} MiB free`
+                : 'GPU telemetry unavailable'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Storage Backend
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900">
+              Single-Node DDN Infinia 2.5
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              S3 KV-Cache Buckets: <span className="font-mono text-blue-700">liveops-kv-a</span> /{' '}
+              <span className="font-mono text-blue-700">liveops-kv-b</span>
+            </div>
           </div>
         </div>
       </div>
