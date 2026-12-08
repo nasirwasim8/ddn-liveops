@@ -98,6 +98,8 @@ interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   displayText: string;
+  sourceQuestion?: string;
+  sourceApiMessages?: { role: string; content: string }[];
   ttft_ms?: number;
   total_ms?: number;
   tokens_per_sec?: number;
@@ -108,16 +110,31 @@ interface ChatMessage {
   bucket?: string;
 }
 
+const CHAT_STORAGE_KEY = 'liveops_live_chat_v1';
+
+function loadSavedChat() {
+  try {
+    const raw = sessionStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
 interface LiveChatPageProps {
   onNavigate?: (tab: 'runtime' | 'workloads' | 'explorer') => void;
 }
 
 export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
-  const [scenarioId, setScenarioId] = useState<string>(SCENARIOS[0].id);
-  const [sessionSeed, setSessionSeed] = useState<number>(() => Math.floor(Date.now() / 1000) % 10000);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [apiHistory, setApiHistory] = useState<{ role: string; content: string }[]>([]);
-  const [coldTtftMs, setColdTtftMs] = useState<number | null>(null);
+  const saved = useRef(loadSavedChat()).current;
+  const [scenarioId, setScenarioId] = useState<string>(saved?.scenarioId || SCENARIOS[0].id);
+  const [sessionSeed, setSessionSeed] = useState<number>(
+    saved?.sessionSeed || Math.floor(Date.now() / 1000) % 10000
+  );
+  const [messages, setMessages] = useState<ChatMessage[]>(saved?.messages || []);
+  const [apiHistory, setApiHistory] = useState<{ role: string; content: string }[]>(saved?.apiHistory || []);
+  const [coldTtftMs, setColdTtftMs] = useState<number | null>(saved?.coldTtftMs ?? null);
   const [customInput, setCustomInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -125,6 +142,18 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
+
+  // Persist chat session across tab switches so navigating to Runtime Dashboard never resets the chat
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        CHAT_STORAGE_KEY,
+        JSON.stringify({ scenarioId, sessionSeed, messages, apiHistory, coldTtftMs })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [scenarioId, sessionSeed, messages, apiHistory, coldTtftMs]);
 
   useEffect(() => {
     const poll = async () => {
@@ -144,12 +173,22 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   }, [messages, sending]);
 
   const resetConversation = (newScenarioId?: string) => {
+    const nextScenario = newScenarioId || scenarioId;
+    const nextSeed = Math.floor(Date.now() / 1000) % 10000;
     if (newScenarioId) setScenarioId(newScenarioId);
     setMessages([]);
     setApiHistory([]);
     setColdTtftMs(null);
     setError('');
-    setSessionSeed(Math.floor(Date.now() / 1000) % 10000);
+    setSessionSeed(nextSeed);
+    try {
+      sessionStorage.setItem(
+        CHAT_STORAGE_KEY,
+        JSON.stringify({ scenarioId: nextScenario, sessionSeed: nextSeed, messages: [], apiHistory: [], coldTtftMs: null })
+      );
+    } catch {
+      // ignore
+    }
   };
 
   const buildSystemMessage = () => ({
@@ -159,7 +198,12 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
   const sendPrompt = async (
     questionText: string,
-    opts?: { isRepeatExact?: boolean; forceFollowUp?: boolean }
+    opts?: {
+      isRepeatExact?: boolean;
+      forceFollowUp?: boolean;
+      exactApiMessages?: { role: string; content: string }[];
+      compareAgainstTtftMs?: number | null;
+    }
   ) => {
     const q = questionText.trim();
     if (!q || sending) return;
@@ -170,12 +214,16 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     const hasPriorTurn = apiHistory.length > 0;
     const isReuseExpected = isRepeat || Boolean(opts?.forceFollowUp) || hasPriorTurn;
 
-    // For exact repeat comparison, send the exact same system + initial user message so LMCache hits 100% of the prefix
-    const nextApiMessages = isRepeat
-      ? [buildSystemMessage(), { role: 'user', content: q }]
-      : hasPriorTurn
-      ? [...apiHistory, { role: 'user', content: q }]
-      : [buildSystemMessage(), { role: 'user', content: q }];
+    // For exact repeat comparison (preset OR custom question), resend the exact same prompt messages
+    // so vLLM + LMCache gets a genuine 100% prefix KV cache hit.
+    const nextApiMessages =
+      isRepeat && opts?.exactApiMessages
+        ? opts.exactApiMessages
+        : isRepeat
+        ? [buildSystemMessage(), { role: 'user', content: q }]
+        : hasPriorTurn
+        ? [...apiHistory, { role: 'user', content: q }]
+        : [buildSystemMessage(), { role: 'user', content: q }];
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -185,13 +233,16 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     setMessages((prev) => [...prev, userMsg]);
     setCustomInput('');
 
+    const baselineTtft =
+      opts?.compareAgainstTtftMs !== undefined ? opts.compareAgainstTtftMs : isReuseExpected ? coldTtftMs : null;
+
     try {
       const res = await api.sendLiveChat({
         messages: nextApiMessages,
         tenant_key: 'tenant_a',
         max_tokens: 200,
         is_repeat_or_followup: isReuseExpected,
-        cold_ttft_ms: isReuseExpected ? coldTtftMs : null,
+        cold_ttft_ms: baselineTtft,
         scenario_title: scenario.title,
       });
 
@@ -207,6 +258,8 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         id: `a-${Date.now()}`,
         role: 'assistant',
         displayText: res.reply || '(No text returned)',
+        sourceQuestion: q,
+        sourceApiMessages: nextApiMessages,
         ttft_ms: res.ttft_ms,
         total_ms: res.total_ms,
         tokens_per_sec: res.tokens_per_sec,
@@ -227,6 +280,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const vllmRunning = workloadState?.vllm?.tenant_a?.status === 'running';
   const tenantARunning = Boolean(workloadState?.workers?.tenant_a?.running);
   const hasStarted = messages.length > 0;
+  const lastAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant');
 
   return (
     <div className="space-y-5">
@@ -350,12 +404,18 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
           </button>
 
           <button
-            disabled={sending || !vllmRunning || !hasStarted}
-            onClick={() => sendPrompt(scenario.initialQuestion, { isRepeatExact: true })}
+            disabled={sending || !vllmRunning || !lastAssistantMsg}
+            onClick={() =>
+              sendPrompt(lastAssistantMsg?.sourceQuestion || scenario.initialQuestion, {
+                isRepeatExact: true,
+                exactApiMessages: lastAssistantMsg?.sourceApiMessages,
+                compareAgainstTtftMs: lastAssistantMsg?.ttft_ms ?? coldTtftMs,
+              })
+            }
             className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 transition"
           >
             <RefreshCw className="h-3.5 w-3.5" />
-            Re-run Same Question (Compare TTFT)
+            Re-run Last Question (Test KV Hit)
           </button>
         </div>
       </div>
@@ -424,6 +484,24 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       <span className="font-mono text-slate-500">
                         {m.tokens_per_sec} tok/s · {m.total_ms} ms total
                       </span>
+
+                      {m.sourceQuestion && (
+                        <button
+                          type="button"
+                          disabled={sending || !vllmRunning}
+                          onClick={() =>
+                            sendPrompt(m.sourceQuestion!, {
+                              isRepeatExact: true,
+                              exactApiMessages: m.sourceApiMessages,
+                              compareAgainstTtftMs: m.ttft_ms ?? coldTtftMs,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 transition"
+                          title="Re-run this exact question to prove KV Cache Hit & TTFT speedup"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Re-run This Question
+                        </button>
+                      )}
 
                       <span className="ml-auto inline-flex items-center gap-1 text-rose-600 font-medium">
                         <Activity className="h-3 w-3" /> CHAT marker stamped
