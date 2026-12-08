@@ -435,6 +435,42 @@ export default function WorkloadsPage() {
                 </div>
               )}
 
+              {/* Live Plain-English Traffic Feed (shows non-technical viewers what Job A is actually running) */}
+              {slot === 'tenant_a' && worker?.recent_requests?.length > 0 && (
+                <div className="mt-3.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                    <span>Live Inference Activity ({worker.active_sessions || 0} active simulated user sessions)</span>
+                    <span className="font-mono text-[10px] text-slate-400">Every ~3s</span>
+                  </div>
+                  <div className="space-y-1">
+                    {[...worker.recent_requests].reverse().slice(0, 3).map((r: any, idx: number) => (
+                      <div
+                        key={`${r.ts}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded bg-white border border-slate-100 px-2.5 py-1 text-[11px]"
+                      >
+                        <span className="truncate text-slate-700">
+                          <strong className="font-mono text-slate-900">Session #{r.session_id}</strong> · {r.topic}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              r.cache_status === 'kv_hit_reuse'
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border border-amber-200'
+                            }`}
+                          >
+                            {r.cache_status === 'kv_hit_reuse' ? 'KV Reused' : 'Prefill → Infinia'}
+                          </span>
+                          <span className="font-mono font-semibold text-slate-700 w-14 text-right">
+                            {r.ttft_ms} ms
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Collapsible Workload Details (collapsed by default for clean presentation) */}
               <div className="mt-4 border-t border-slate-100 pt-3">
                 <button

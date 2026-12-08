@@ -5,10 +5,16 @@ Workloads Router:
 - One-click Launch/Stop isolated Live Ops vLLM (:11010/:11011) + live CLI terminal logs
 - Generate isolated per-tenant LMCache YAML
 """
+import json
+import time
+from typing import Dict, List, Optional
+
+import requests
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import get_tenant_config, load_config
+from app.core.metrics_store import metrics_store
 from app.services.load_generator import load_manager
 from app.services.workload_manager import (
     check_kv_demo_guard,
@@ -122,3 +128,118 @@ def get_lmcache_config(tenant_key: str):
     if tenant_key not in ("tenant_a", "tenant_b"):
         raise HTTPException(status_code=404, detail="Invalid tenant_key")
     return generate_lmcache_yaml(tenant_key)
+
+
+class LiveChatRequest(BaseModel):
+    messages: List[Dict[str, str]]
+    tenant_key: str = "tenant_a"
+    max_tokens: int = 200
+    is_repeat_or_followup: bool = False
+    cold_ttft_ms: Optional[float] = None
+    scenario_title: str = ""
+
+
+@router.post("/workloads/chat")
+def live_chat_completion(req: LiveChatRequest):
+    """
+    Send a 100% real streaming chat prompt to the live vLLM + LMCache server (:11010)
+    while background workloads are running, measure real TTFT & decode throughput,
+    and stamp a live CHAT event marker on the Runtime Dashboard.
+    """
+    tcfg = get_tenant_config(req.tenant_key)
+    port = tcfg.get("vllm_port", 11010)
+    model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
+    vllm = get_vllm_status(req.tenant_key)
+    if vllm.get("status") != "running":
+        raise HTTPException(
+            status_code=503,
+            detail=f"vLLM (:{port}) is not running. Launch Live Ops vLLM on Inference Workloads first.",
+        )
+
+    url = f"http://127.0.0.1:{port}/v1/chat/completions"
+    t0 = time.perf_counter()
+    first_token_time: Optional[float] = None
+    chunks: List[str] = []
+    token_chunks = 0
+
+    try:
+        with requests.post(
+            url,
+            json={
+                "model": model,
+                "messages": req.messages,
+                "max_tokens": max(32, min(512, req.max_tokens)),
+                "temperature": 0.2,
+                "stream": True,
+            },
+            stream=True,
+            timeout=90,
+        ) as resp:
+            resp.raise_for_status()
+            for raw_line in resp.iter_lines(decode_unicode=True):
+                if not raw_line or not raw_line.startswith("data:"):
+                    continue
+                data_str = raw_line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    payload = json.loads(data_str)
+                    delta = payload.get("choices", [{}])[0].get("delta", {})
+                    content = delta.get("content")
+                    if content:
+                        if first_token_time is None:
+                            first_token_time = time.perf_counter()
+                        chunks.append(content)
+                        token_chunks += 1
+                except Exception:
+                    continue
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"vLLM chat request failed: {exc}")
+
+    total_s = max(0.001, time.perf_counter() - t0)
+    ttft_ms = round(((first_token_time - t0) * 1000.0) if first_token_time else (total_s * 1000.0), 1)
+    decode_s = max(0.001, time.perf_counter() - (first_token_time or t0))
+    tokens_per_sec = round(token_chunks / decode_s, 1) if token_chunks else 0.0
+    total_ms = round(total_s * 1000.0, 1)
+
+    # Determine KV cache reuse status honestly from turn reuse & real measured TTFT
+    is_cache_hit = bool(req.is_repeat_or_followup)
+    speedup_vs_cold = None
+    if req.cold_ttft_ms and req.cold_ttft_ms > 0 and ttft_ms > 0:
+        speedup_vs_cold = round(req.cold_ttft_ms / ttft_ms, 2)
+        if speedup_vs_cold >= 1.3:
+            is_cache_hit = True
+
+    cache_status = "kv_hit_reuse" if is_cache_hit else "kv_miss_prefill"
+    tag = "KV Hit" if is_cache_hit else "Prefill"
+    label = f"Live Chat ({tag} · {ttft_ms} ms TTFT)"
+    if req.scenario_title:
+        label = f"Live Chat [{req.scenario_title}] · {tag} ({ttft_ms} ms TTFT)"
+
+    bg_running = load_manager.get(req.tenant_key).running
+    metrics_store.record_event(
+        category="chat",
+        label=label,
+        tenant=req.tenant_key,
+        duration_ms=ttft_ms,
+        status="success",
+        details={
+            "cache_status": cache_status,
+            "ttft_ms": ttft_ms,
+            "tokens_per_sec": tokens_per_sec,
+            "background_load_running": bg_running,
+        },
+    )
+
+    return {
+        "reply": "".join(chunks).strip(),
+        "model": model,
+        "ttft_ms": ttft_ms,
+        "total_ms": total_ms,
+        "tokens_generated": token_chunks,
+        "tokens_per_sec": tokens_per_sec,
+        "cache_status": cache_status,
+        "speedup_vs_cold": speedup_vs_cold,
+        "background_load_running": bg_running,
+        "bucket": tcfg.get("bucket", "liveops-kv-a"),
+    }

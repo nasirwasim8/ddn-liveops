@@ -39,6 +39,15 @@ SESSION_TOPICS = [
     "healthcare clinical summarization service enforcing per-tenant bucket isolation, zero-downtime onboarding, and deterministic tail latency",
 ]
 
+SESSION_TOPIC_LABELS = [
+    "RAG Ingestion Pipeline",
+    "Autonomous Coding Agent",
+    "Customer Support Copilot",
+    "Financial Risk Assistant",
+    "Supply-Chain Forecaster",
+    "Healthcare Summarizer",
+]
+
 
 PROMPT_PROFILES: Dict[str, Dict[str, Any]] = {
     "small": {
@@ -114,6 +123,7 @@ class TenantWorkloadWorker:
         self._key_ring: List[str] = []
         self._session_counter = 0
         self._recent_sessions: List[int] = []
+        self.recent_requests: List[Dict[str, Any]] = []
 
     def start(
         self,
@@ -173,6 +183,8 @@ class TenantWorkloadWorker:
             "started_at": self.started_at,
             "uptime_seconds": round(time.time() - self.started_at, 1) if (self.running and self.started_at) else 0.0,
             "total_ops": self.total_ops,
+            "active_sessions": len(self._recent_sessions),
+            "recent_requests": self.recent_requests[-5:],
             "last_sample": self.last_sample,
             "last_error": self.last_error,
         }
@@ -356,6 +368,15 @@ class TenantWorkloadWorker:
         decode_s = max(0.001, (time.perf_counter() - (first_token_time or t0)))
         tok_s = token_chunks / decode_s if token_chunks else 0.0
         self.total_ops += 1
+        self.recent_requests.append({
+            "ts": time.time(),
+            "session_id": sid,
+            "topic": SESSION_TOPIC_LABELS[sid % len(SESSION_TOPIC_LABELS)],
+            "cache_status": cache_status,
+            "ttft_ms": round(ttft_ms, 1),
+        })
+        if len(self.recent_requests) > 10:
+            self.recent_requests = self.recent_requests[-10:]
 
         # Run 5 quick S3 probes on the tenant's bucket so p50 (median) and p99 (tail) are genuinely distinct
         s3_p50 = 0.0

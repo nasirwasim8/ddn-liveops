@@ -117,6 +117,14 @@ export const api = {
     }),
   stopWorkload: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/stop`, { method: 'POST' }),
   getLmcacheConfig: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/lmcache-config`),
+  sendLiveChat: (payload: {
+    messages: { role: string; content: string }[];
+    tenant_key?: string;
+    max_tokens?: number;
+    is_repeat_or_followup?: boolean;
+    cold_ttft_ms?: number | null;
+    scenario_title?: string;
+  }) => req<any>('/workloads/chat', { method: 'POST', body: JSON.stringify(payload) }),
 
   getCheckpoints: () => req<{ disclaimer: string; runs: CheckpointRun[] }>('/checkpoints'),
   runCheckpoint: (tenant_key = 'tenant_a') =>

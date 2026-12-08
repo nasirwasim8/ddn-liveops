@@ -4,6 +4,7 @@ import {
   Cpu,
   HardDrive,
   Layers,
+  MessageSquare,
   RefreshCw,
   RotateCcw,
   Sliders,
@@ -15,11 +16,12 @@ import TenantsPage from './pages/TenantsPage';
 import BulkProvisionPage from './pages/BulkProvisionPage';
 import AdminOpsPage from './pages/AdminOpsPage';
 import WorkloadsPage from './pages/WorkloadsPage';
+import LiveChatPage from './pages/LiveChatPage';
 import InfiniaExplorerPage from './pages/InfiniaExplorerPage';
 import CheckpointPage from './pages/CheckpointPage';
 import ResetSettingsPage from './pages/ResetSettingsPage';
 
-type TabId = 'runtime' | 'tenants' | 'bulk' | 'admin' | 'workloads' | 'explorer' | 'checkpoint' | 'reset';
+type TabId = 'runtime' | 'tenants' | 'bulk' | 'admin' | 'workloads' | 'chat' | 'explorer' | 'checkpoint' | 'reset';
 
 interface NavGroup {
   heading: string;
@@ -31,6 +33,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'OPERATIONS',
     items: [
       { id: 'workloads', label: 'Inference Workloads', icon: Cpu },
+      { id: 'chat', label: 'Live AI Chat', icon: MessageSquare },
       { id: 'runtime', label: 'Runtime Dashboard', icon: Activity },
       { id: 'admin', label: 'Admin Ops Under Load', icon: Sliders },
     ],
@@ -54,6 +57,7 @@ const NAV_GROUPS: NavGroup[] = [
 
 const TOP_TABS: { id: TabId; label: string }[] = [
   { id: 'workloads', label: 'Inference' },
+  { id: 'chat', label: 'Live Chat' },
   { id: 'runtime', label: 'Runtime' },
   { id: 'admin', label: 'Admin Ops' },
   { id: 'tenants', label: 'Tenants' },
@@ -197,6 +201,7 @@ export default function App() {
             {tab === 'bulk' && <BulkProvisionPage />}
             {tab === 'admin' && <AdminOpsPage />}
             {tab === 'workloads' && <WorkloadsPage />}
+            {tab === 'chat' && <LiveChatPage onNavigate={(t) => setTab(t)} />}
             {tab === 'explorer' && <InfiniaExplorerPage />}
             {tab === 'checkpoint' && <CheckpointPage />}
             {tab === 'reset' && <ResetSettingsPage />}
