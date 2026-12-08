@@ -176,6 +176,7 @@ def live_chat_completion(req: LiveChatRequest):
         "model": model,
         "messages": req.messages,
         "max_tokens": max(32, min(512, req.max_tokens)),
+        "min_tokens": 8,
         "temperature": 0.2,
         "stream": True,
         "stream_options": {"include_usage": True},

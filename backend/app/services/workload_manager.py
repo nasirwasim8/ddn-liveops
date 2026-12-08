@@ -343,10 +343,10 @@ def generate_lmcache_yaml(tenant_key: str) -> Dict[str, Any]:
     lmcache_doc = {
         "chunk_size": 256,
         "local_cpu": True,
-        "max_local_cpu_size": 0.5,
+        "max_local_cpu_size": 4.0,
         "save_decode_cache": False,
         "use_layerwise": False,
-        "save_unfull_chunk": True,
+        "save_unfull_chunk": False,
         "remote_url": f"s3://{bucket}.{endpoint}",
         "remote_serde": "naive",
         "extra_config": {
