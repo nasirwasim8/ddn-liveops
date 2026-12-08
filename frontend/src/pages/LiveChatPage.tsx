@@ -4,6 +4,7 @@ import {
   Bot,
   CheckCircle2,
   Cpu,
+  Info,
   MessageSquare,
   RefreshCw,
   RotateCcw,
@@ -143,6 +144,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const [apiHistory, setApiHistory] = useState<{ role: string; content: string }[]>(saved?.apiHistory || []);
   const [coldTtftMs, setColdTtftMs] = useState<number | null>(saved?.coldTtftMs ?? null);
   const [customInput, setCustomInput] = useState('');
+  const [openBadgeInfoId, setOpenBadgeInfoId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [workloadState, setWorkloadState] = useState<any>(null);
@@ -509,17 +511,30 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
                   {/* Real Per-Message Telemetry Strip */}
                   {m.role === 'assistant' && (
-                    <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 text-[11px]">
+                    <div className="space-y-2 border-t border-slate-100 pt-2">
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
                       {m.cache_status === 'kv_hit_reuse' ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">
+                        <button
+                          type="button"
+                          onClick={() => setOpenBadgeInfoId((prev) => (prev === m.id ? null : m.id))}
+                          title="Click to see how KV Prefix / Cache Reuse works"
+                          className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700 hover:bg-emerald-100 transition cursor-pointer"
+                        >
                           <CheckCircle2 className="h-3 w-3" />
                           {m.is_exact_repeat ? 'KV CACHE HIT · Reused from Infinia' : 'KV PREFIX HIT · Context Reused'}
-                        </span>
+                          <Info className="h-3 w-3 ml-0.5 text-emerald-600/80" />
+                        </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800">
+                        <button
+                          type="button"
+                          onClick={() => setOpenBadgeInfoId((prev) => (prev === m.id ? null : m.id))}
+                          title="Click to see what Prefill Compute & KV Offload means"
+                          className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800 hover:bg-amber-100 transition cursor-pointer"
+                        >
                           <Zap className="h-3 w-3" />
                           PREFILL COMPUTE · Offloaded to Infinia
-                        </span>
+                          <Info className="h-3 w-3 ml-0.5 text-amber-700/80" />
+                        </button>
                       )}
 
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono font-semibold text-slate-800">
@@ -571,6 +586,25 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       <span className="ml-auto inline-flex items-center gap-1 text-rose-600 font-medium">
                         <Activity className="h-3 w-3" /> CHAT marker stamped
                       </span>
+                    </div>
+
+                    {openBadgeInfoId === m.id && (
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                        {m.cache_status !== 'kv_hit_reuse' ? (
+                          <p>
+                            <strong className="text-amber-800">PREFILL COMPUTE · Offloaded to Infinia:</strong> First time this document session prefix is processed. The GPU computes full attention KV tensors for all prompt tokens, and <strong>LMCache</strong> persists full 256-token <span className="font-mono">BFLOAT16</span> KV blocks into DDN Infinia S3 (<span className="font-mono">liveops-kv-a</span>) so future turns can reuse them.
+                          </p>
+                        ) : m.is_exact_repeat ? (
+                          <p>
+                            <strong className="text-emerald-800">KV CACHE HIT · Reused from Infinia:</strong> Exact same prompt re-run — every full 256-token prefix chunk matched the cached KV tensors stored in Infinia S3, skipping redundant GPU prefill for an apples-to-apples Cold vs. Cached TTFT comparison.
+                          </p>
+                        ) : (
+                          <p>
+                            <strong className="text-emerald-800">KV PREFIX HIT · Context Reused:</strong> Even though your follow-up question is new, decoder-only LLMs use <em>causal (left-to-right) attention</em> — so the leading document + prior conversation prefix produces bit-for-bit identical KV tensors. <strong>vLLM + LMCache</strong> reuses those cached prefix chunks and only computes GPU prefill for the newly appended tokens.
+                          </p>
+                        )}
+                      </div>
+                    )}
                     </div>
                   )}
                 </div>
