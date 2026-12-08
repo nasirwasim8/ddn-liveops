@@ -141,11 +141,14 @@ export default function RuntimeDashboard() {
   if (chartData.length >= 2) {
     const minTs = chartData[0].ts;
     const maxTs = chartData[chartData.length - 1].ts;
-    const minSpacing = Math.max(5, (maxTs - minTs) * 0.06);
+    const minSpacing = Math.max(5, (maxTs - minTs) * 0.045);
+    const prioritySpacing = Math.max(3, (maxTs - minTs) * 0.02);
     for (const ev of events) {
       if (ev.ts < minTs || ev.ts > maxTs) continue;
       const last = visibleMarkers[visibleMarkers.length - 1];
-      if (!last || ev.ts - last.ts >= minSpacing) {
+      const isPriority = ev.category === 'noisy' || ev.category === 'chat' || ev.category === 'checkpoint' || ev.category === 'restore';
+      const needed = isPriority ? prioritySpacing : minSpacing;
+      if (!last || ev.ts - last.ts >= needed) {
         visibleMarkers.push(ev);
       }
     }
@@ -419,22 +422,30 @@ export default function RuntimeDashboard() {
                 <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} isAnimationActive={false} connectNulls={false} />
                 <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2.5} isAnimationActive={false} connectNulls={false} />
                 <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} isAnimationActive={false} connectNulls={false} />
-                {visibleMarkers.slice(-10).map((ev) => (
-                  <ReferenceLine
-                    key={ev.id}
-                    x={ev.ts}
-                    stroke="#e11d48"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 4"
-                    label={{
-                      value: ev.category.toUpperCase(),
-                      fill: '#be123c',
-                      fontSize: 10,
-                      fontWeight: 600,
-                      position: 'top',
-                    }}
-                  />
-                ))}
+                {visibleMarkers.slice(-14).map((ev) => {
+                  const markerLabel =
+                    ev.category === 'noisy'
+                      ? ev.label.includes('STOPPED')
+                        ? 'NOISY STOP'
+                        : 'NOISY START'
+                      : ev.category.toUpperCase();
+                  return (
+                    <ReferenceLine
+                      key={ev.id}
+                      x={ev.ts}
+                      stroke="#e11d48"
+                      strokeWidth={1.5}
+                      strokeDasharray="4 4"
+                      label={{
+                        value: markerLabel,
+                        fill: '#be123c',
+                        fontSize: 10,
+                        fontWeight: 600,
+                        position: 'top',
+                      }}
+                    />
+                  );
+                })}
               </LineChart>
             </ResponsiveContainer>
           )}

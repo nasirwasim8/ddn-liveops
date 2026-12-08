@@ -343,8 +343,8 @@ class TenantWorkloadWorker:
                     s3.put_object(Bucket=bucket, Key=key, Body=payload)
                     self._key_ring.append(key)
                     bytes_xfer += len(payload)
-                    # Bounded ring (max 30 objects = ~60 MB) so lab storage never fills up
-                    if len(self._key_ring) > 30:
+                    # Bounded ring (max 200 objects = ~400 MB) so Explorer visibly grows during demos without filling lab VM
+                    if len(self._key_ring) > 200:
                         old_key = self._key_ring.pop(0)
                         try:
                             s3.delete_object(Bucket=bucket, Key=old_key)
