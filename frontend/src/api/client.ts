@@ -150,6 +150,10 @@ export const api = {
         prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
       }${show_versions ? '&show_versions=true' : ''}`
     ),
+  deleteExplorerBucket: (bucket: string, tenant_key = 'tenant_a') =>
+    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}?tenant_key=${tenant_key}`, {
+      method: 'DELETE',
+    }),
   deleteExplorerObject: (bucket: string, key: string, tenant_key = 'tenant_a') =>
     req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`, {
       method: 'DELETE',

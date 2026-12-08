@@ -164,6 +164,28 @@ export default function InfiniaExplorerPage() {
     }
   };
 
+  const handleDeleteBucket = async (bucket: string) => {
+    if (!bucket) return;
+    const confirmed = window.confirm(
+      `Permanently delete bucket '${bucket}' and all objects/versions inside it?\n\nThis action cannot be undone.`
+    );
+    if (!confirmed) return;
+    setDeleting(true);
+    setError('');
+    setStatusMsg('');
+    try {
+      const res = await api.deleteExplorerBucket(bucket, tenantKey);
+      setStatusMsg(
+        `Deleted bucket '${res.bucket}' (purged ${res.purged_entries} object version(s)) in ${res.duration_ms} ms.`
+      );
+      await loadBuckets(tenantKey);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleDeleteSelected = async () => {
     if (!selectedBucket || selectedKeys.size === 0) return;
     setDeleting(true);
@@ -312,6 +334,16 @@ export default function InfiniaExplorerPage() {
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
+                </button>
+              )}
+              {selectedBucket && canDelete && (
+                <button
+                  disabled={deleting}
+                  onClick={() => handleDeleteBucket(selectedBucket)}
+                  title="Empty and permanently delete this liveops-* bucket"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete Bucket
                 </button>
               )}
             </div>

@@ -211,6 +211,59 @@ def _purge_keys_with_versions(s3, bucket: str, target_keys: List[str]) -> int:
     return len(key_set)
 
 
+@router.delete("/explorer/buckets/{bucket}")
+def delete_explorer_bucket(bucket: str, tenant_key: str = Query("tenant_a")):
+    """Permanently empty (all objects, versions, and delete markers) and delete a 'liveops-*' bucket."""
+    if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Safety guardrail: bucket deletion is only permitted for 'liveops-*' buckets (not '{bucket}').",
+        )
+    t0 = time.perf_counter()
+    try:
+        s3 = get_s3_client(tenant_key)
+        purged_entries = 0
+        # Purge all versions & delete markers so versioned or non-empty buckets delete cleanly
+        while True:
+            resp = s3.list_object_versions(Bucket=bucket, MaxKeys=1000)
+            batch = []
+            for item in resp.get("Versions", []):
+                entry = {"Key": item["Key"]}
+                if item.get("VersionId"):
+                    entry["VersionId"] = item["VersionId"]
+                batch.append(entry)
+            for dm in resp.get("DeleteMarkers", []):
+                entry = {"Key": dm["Key"]}
+                if dm.get("VersionId"):
+                    entry["VersionId"] = dm["VersionId"]
+                batch.append(entry)
+            if not batch:
+                break
+            for i in range(0, len(batch), 1000):
+                s3.delete_objects(Bucket=bucket, Delete={"Objects": batch[i : i + 1000]})
+            purged_entries += len(batch)
+            if not resp.get("IsTruncated"):
+                break
+
+        s3.delete_bucket(Bucket=bucket)
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        metrics_store.record_event(
+            category="admin",
+            label=f"Deleted bucket '{bucket}' ({purged_entries} versions purged, {dur_ms} ms)",
+            tenant=tenant_key,
+            duration_ms=dur_ms,
+            status="success",
+        )
+        return {
+            "status": "deleted",
+            "bucket": bucket,
+            "purged_entries": purged_entries,
+            "duration_ms": dur_ms,
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @router.delete("/explorer/buckets/{bucket}/objects")
 def delete_explorer_object(bucket: str, key: str = Query(...), tenant_key: str = Query("tenant_a")):
     if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
