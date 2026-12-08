@@ -525,6 +525,13 @@ export default function WorkloadsPage() {
                               <strong className="font-mono text-blue-700">34.0 MB / block</strong> (136 KB/tok)
                             </div>
                           </div>
+                          <div className="border-t border-slate-100 pt-1.5 text-[11px] text-slate-600">
+                            <strong className="text-slate-800">How Prompt Length Scales Storage:</strong> Each S3 object stays a fixed 256-token block, while longer prompts create more blocks:{' '}
+                            <span className="font-mono text-slate-800">Blocks = ⌊Prompt_Tokens / 256⌋</span>.
+                            <div className="mt-0.5 text-slate-500">
+                              e.g. Medium (~450 tok) = <strong>1 block</strong> (~32–36 MB) · Large (~900 tok) = <strong>3 blocks</strong> (~96–108 MB) · 16K enterprise doc = <strong>64 blocks</strong> (~2.1–2.3 GB/session → exceeds GPU VRAM, requiring Infinia S3 offload).
+                            </div>
+                          </div>
                         </div>
                       </>
                     ) : mode === 'noisy_neighbor' ? (
