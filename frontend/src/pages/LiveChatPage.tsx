@@ -111,6 +111,7 @@ interface ChatMessage {
   prefill_tokens_computed?: number;
   prefill_saved_pct?: number;
   cache_status?: 'kv_miss_prefill' | 'kv_hit_reuse';
+  is_exact_repeat?: boolean;
   speedup_vs_cold?: number | null;
   background_load_running?: boolean;
   bucket?: string;
@@ -239,8 +240,13 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     setMessages((prev) => [...prev, userMsg]);
     setCustomInput('');
 
-    const baselineTtft =
-      opts?.compareAgainstTtftMs !== undefined ? opts.compareAgainstTtftMs : isReuseExpected ? coldTtftMs : null;
+    // Only compute apples-to-apples TTFT speedup multiplier on an EXACT re-run of the same question
+    // (never compare a brand-new question's TTFT against a different earlier turn).
+    const baselineTtft = isRepeat
+      ? opts?.compareAgainstTtftMs !== undefined
+        ? opts.compareAgainstTtftMs
+        : coldTtftMs
+      : null;
 
     const prevAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
     const prevPromptTokens = prevAssistant?.prompt_tokens ?? null;
@@ -281,7 +287,8 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         prefill_tokens_computed: res.prefill_tokens_computed,
         prefill_saved_pct: res.prefill_saved_pct,
         cache_status: res.cache_status,
-        speedup_vs_cold: res.speedup_vs_cold,
+        is_exact_repeat: isRepeat,
+        speedup_vs_cold: isRepeat ? res.speedup_vs_cold : null,
         background_load_running: res.background_load_running,
         bucket: res.bucket,
       };
@@ -506,7 +513,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       {m.cache_status === 'kv_hit_reuse' ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-700">
                           <CheckCircle2 className="h-3 w-3" />
-                          KV CACHE HIT · Reused from Infinia
+                          {m.is_exact_repeat ? 'KV CACHE HIT · Reused from Infinia' : 'KV PREFIX HIT · Context Reused'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-800">
@@ -519,9 +526,9 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                         TTFT: {m.ttft_ms} ms
                       </span>
 
-                      {m.speedup_vs_cold && m.speedup_vs_cold > 1.05 && (
+                      {m.is_exact_repeat && m.speedup_vs_cold && m.speedup_vs_cold > 1.05 && (
                         <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono font-bold text-emerald-800">
-                          {m.speedup_vs_cold}× faster TTFT
+                          {m.speedup_vs_cold}× faster vs cold
                         </span>
                       )}
 
