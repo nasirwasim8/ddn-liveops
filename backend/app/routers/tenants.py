@@ -6,6 +6,7 @@ Live Multi-Tenancy Router:
 """
 import csv
 import io
+import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -32,6 +33,45 @@ from app.core.infinia_mgmt import (
 from app.core.metrics_store import metrics_store
 
 router = APIRouter()
+
+_live_log_lock = threading.Lock()
+_live_logs: Dict[str, Dict[str, Any]] = {
+    "single": {"running": False, "entries": []},
+    "bulk": {"running": False, "entries": []},
+}
+
+
+def _live_log_reset(channel: str) -> None:
+    with _live_log_lock:
+        _live_logs[channel] = {"running": True, "entries": []}
+
+
+def _live_log_push(channel: str, step: str, command: str, output: str, status: str = "running") -> int:
+    with _live_log_lock:
+        entries = _live_logs.setdefault(channel, {"running": True, "entries": []})["entries"]
+        entries.append({"step": step, "command": command, "output": output, "status": status})
+        return len(entries) - 1
+
+
+def _live_log_update(channel: str, idx: int, output: str, status: str = "success") -> None:
+    with _live_log_lock:
+        entries = _live_logs.get(channel, {}).get("entries", [])
+        if 0 <= idx < len(entries):
+            entries[idx]["output"] = output
+            entries[idx]["status"] = status
+
+
+def _live_log_finish(channel: str) -> None:
+    with _live_log_lock:
+        if channel in _live_logs:
+            _live_logs[channel]["running"] = False
+
+
+@router.get("/tenants/live-log")
+def get_tenants_live_log(channel: str = "single"):
+    with _live_log_lock:
+        state = _live_logs.get(channel, {"running": False, "entries": []})
+        return {"channel": channel, "running": state["running"], "entries": list(state["entries"])}
 
 
 class ProvisionTenantBRequest(BaseModel):
@@ -117,13 +157,24 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
         }
 
     # Live Infinia 2.5 provisioning path
+    _live_log_reset("single")
     try:
+        idx0 = _live_log_push(
+            "single",
+            "discover_cluster",
+            f"curl -sk https://{mgmt_server}/redapi/v1/clusters",
+            "Discovering active Infinia 2.5 cluster...",
+            "running",
+        )
         cluster = get_first_cluster()
         if not cluster:
+            _live_log_update("single", idx0, "Failed to discover Infinia cluster", "warning")
             raise RuntimeError("Could not discover Infinia cluster via /redapi/v1/clusters")
+        _live_log_update("single", idx0, f"Connected to cluster '{cluster}'", "success")
 
         # 1. Create tenant
         cmd1 = f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants -d '{{\"name\":\"{tenant_name}\",\"primary-admin\":\"{admin_user}\"}}'"
+        idx1 = _live_log_push("single", "tenant_create", cmd1, f"[Step 1/5] Creating tenant '{tenant_name}'...", "running")
         r = mgmt_request(
             "POST",
             f"/redapi/v1/clusters/{cluster}/tenants",
@@ -133,15 +184,19 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             msg = f"HTTP {r.status_code} OK · Created tenant '{tenant_name}'"
             steps.append({"step": "tenant_create", "status": "success", "message": f"Created tenant '{tenant_name}'"})
             cli_log.append({"step": "tenant_create", "command": cmd1, "output": msg, "status": "success"})
+            _live_log_update("single", idx1, msg, "success")
         elif r.status_code == 409 or "already exists" in r.text.lower():
             msg = f"Tenant '{tenant_name}' already exists (reusing)"
             steps.append({"step": "tenant_create", "status": "skipped", "message": msg})
             cli_log.append({"step": "tenant_create", "command": cmd1, "output": msg, "status": "success"})
+            _live_log_update("single", idx1, msg, "success")
         else:
+            _live_log_update("single", idx1, f"HTTP {r.status_code}: {r.text[:160]}", "warning")
             raise RuntimeError(f"Tenant creation failed ({r.status_code}): {r.text[:200]}")
 
         # 2. Create subtenant
         cmd2 = f"curl -sk -X POST https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tenant_name}/subtenants -d '{{\"name\":\"{subtenant_name}\"}}'"
+        idx2 = _live_log_push("single", "subtenant_create", cmd2, f"[Step 2/5] Creating subtenant '{subtenant_name}'...", "running")
         r_sub = mgmt_request(
             "POST",
             f"/redapi/v1/clusters/{cluster}/tenants/{tenant_name}/subtenants",
@@ -151,27 +206,35 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             msg = f"HTTP {r_sub.status_code} OK · Created subtenant '{subtenant_name}'"
             steps.append({"step": "subtenant_create", "status": "success", "message": f"Created subtenant '{subtenant_name}'"})
             cli_log.append({"step": "subtenant_create", "command": cmd2, "output": msg, "status": "success"})
+            _live_log_update("single", idx2, msg, "success")
         elif r_sub.status_code == 409 or "already exists" in r_sub.text.lower():
             msg = f"Subtenant '{subtenant_name}' already exists (reusing)"
             steps.append({"step": "subtenant_create", "status": "skipped", "message": msg})
             cli_log.append({"step": "subtenant_create", "command": cmd2, "output": msg, "status": "success"})
+            _live_log_update("single", idx2, msg, "success")
         else:
+            _live_log_update("single", idx2, f"HTTP {r_sub.status_code}: {r_sub.text[:160]}", "warning")
             raise RuntimeError(f"Subtenant creation failed ({r_sub.status_code}): {r_sub.text[:200]}")
 
         # 3. Create tenant user & S3 access keys via redcli over SSH
         cmd3 = f"redcli --server https://{mgmt_server} user add {admin_user} -t {tenant_name} && redcli s3 access add {admin_user} -t {tenant_name} -e 1y"
+        idx3 = _live_log_push("single", "user_and_keys", cmd3, f"[Step 3/5] Provisioning admin user '{admin_user}' & generating S3 credentials via redcli...", "running")
         redcli_user_add(admin_user, tenant_name)
         keys = redcli_s3_access_add(admin_user, tenant_name)
         masked_ak = mask_access_key(keys["s3_key"])
+        msg3 = f"User '{admin_user}' ready · S3_KEY={masked_ak} · S3_SECRET=••••••••"
         steps.append({"step": "user_and_keys", "status": "success", "message": f"Generated S3 keys for '{admin_user}'"})
-        cli_log.append({"step": "user_and_keys", "command": cmd3, "output": f"User '{admin_user}' ready · S3_KEY={masked_ak} · S3_SECRET=••••••••", "status": "success"})
+        cli_log.append({"step": "user_and_keys", "command": cmd3, "output": msg3, "status": "success"})
+        _live_log_update("single", idx3, msg3, "success")
 
         # 4. Create S3 service
         vhost = f"s3.{tenant_name}.infinia.io"
         cmd4 = f"redcli --server https://{mgmt_server} service create {tenant_name}obj -T file-and-object -P s3 -t {tenant_name} -s {subtenant_name} -V {vhost} -A {admin_user}"
+        idx4 = _live_log_push("single", "s3_service", cmd4, f"[Step 4/5] Creating dedicated S3 service '{tenant_name}obj' (vhost {vhost})...", "running")
         ok_svc, svc_msg = redcli_service_create(f"{tenant_name}obj", tenant_name, subtenant_name, admin_user)
         steps.append({"step": "s3_service", "status": "success" if ok_svc else "warning", "message": svc_msg})
         cli_log.append({"step": "s3_service", "command": cmd4, "output": svc_msg, "status": "success" if ok_svc else "warning"})
+        _live_log_update("single", idx4, svc_msg, "success" if ok_svc else "warning")
 
         # 5. Save credentials & vhost, wait briefly for reds3 sync, then create bucket with retries
         update_tenant_config(
@@ -187,6 +250,7 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             },
         )
         cmd5 = f"aws s3api create-bucket --bucket {bucket_name} --endpoint-url {s3_endpoint} (Host: {vhost}) --no-verify-ssl"
+        idx5 = _live_log_push("single", "bucket_create", cmd5, f"[Step 5/5] Syncing reds3 vhost & creating isolated S3 bucket '{bucket_name}'...", "running")
         bucket_ok = False
         bucket_err = ""
         for attempt in range(3):
@@ -202,10 +266,14 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             msg = f"HTTP 200 OK · Bucket '{bucket_name}' ready (vhost {vhost})"
             steps.append({"step": "bucket_create", "status": "success", "message": f"Bucket '{bucket_name}' ready (vhost {vhost})"})
             cli_log.append({"step": "bucket_create", "command": cmd5, "output": msg, "status": "success"})
+            _live_log_update("single", idx5, msg, "success")
         else:
             msg = f"Tenant/keys/service created on Infinia, but bucket create needs vhost sync: {bucket_err[:140]}"
             steps.append({"step": "bucket_create", "status": "warning", "message": msg})
             cli_log.append({"step": "bucket_create", "command": cmd5, "output": msg, "status": "warning"})
+            _live_log_update("single", idx5, msg, "warning")
+
+        _live_log_finish("single")
 
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         metrics_store.record_event(
@@ -228,6 +296,7 @@ def provision_tenant_b(req: ProvisionTenantBRequest):
             "cli_log": cli_log,
         }
     except Exception as exc:
+        _live_log_finish("single")
         duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         metrics_store.record_event(
             category="tenant",
@@ -449,14 +518,25 @@ def bulk_provision_tenants(req: BulkProvisionRequest):
                 }
             )
     else:
+        _live_log_reset("bulk")
+        mgmt_server = cfg.get("mgmt_server", "192.168.147.129")
         cluster = get_first_cluster()
         if not cluster:
+            _live_log_finish("bulk")
             raise HTTPException(status_code=503, detail="Infinia management API unreachable.")
-        for it in items:
+        for i_idx, it in enumerate(items, start=1):
             st = time.perf_counter()
             tname = it["tenant"]
             sname = it["subtenant"]
             admin = it["admin_user"]
+            cmd_b = f"POST https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tname} (+ subtenant '{sname}', admin '{admin}')"
+            log_idx = _live_log_push(
+                "bulk",
+                f"bulk_{i_idx}",
+                cmd_b,
+                f"[{i_idx}/{len(items)}] Creating tenant '{tname}' & subtenant '{sname}'...",
+                "running",
+            )
             try:
                 r = mgmt_request(
                     "POST",
@@ -474,25 +554,31 @@ def bulk_provision_tenants(req: BulkProvisionRequest):
                 if rs.status_code not in (200, 201, 409) and "already exists" not in rs.text.lower():
                     raise RuntimeError(f"Subtenant create failed ({rs.status_code}): {rs.text[:140]}")
 
+                dur = round((time.perf_counter() - st) * 1000.0, 1)
+                st_label = "created" if r.status_code in (200, 201) else "exists"
+                _live_log_update("bulk", log_idx, f"✓ {st_label.upper()} '{tname}' + subtenant '{sname}' on {cluster} ({dur} ms)", "success")
                 results.append(
                     {
                         "tenant": tname,
                         "subtenant": sname,
-                        "status": "created" if r.status_code in (200, 201) else "exists",
-                        "duration_ms": round((time.perf_counter() - st) * 1000.0, 1),
+                        "status": st_label,
+                        "duration_ms": dur,
                         "detail": f"Provisioned on {cluster}",
                     }
                 )
             except Exception as exc:
+                dur = round((time.perf_counter() - st) * 1000.0, 1)
+                _live_log_update("bulk", log_idx, f"✗ FAILED '{tname}': {str(exc)[:140]}", "warning")
                 results.append(
                     {
                         "tenant": tname,
                         "subtenant": sname,
                         "status": "failed",
-                        "duration_ms": round((time.perf_counter() - st) * 1000.0, 1),
+                        "duration_ms": dur,
                         "detail": str(exc)[:160],
                     }
                 )
+        _live_log_finish("bulk")
 
     total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     after_metrics = metrics_store.get_recent_window_avg(tenant="tenant_a", seconds=30.0)

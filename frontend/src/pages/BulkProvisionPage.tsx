@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Download, Layers, Play, Plus, Trash2, Upload } from 'lucide-react';
+import { CheckCircle2, Download, Layers, Play, Plus, RefreshCw, Terminal, Trash2, Upload } from 'lucide-react';
 import { api } from '../api/client';
 
 const DEFAULT_CSV = `tenant,admin_user,subtenant
@@ -30,6 +30,7 @@ export default function BulkProvisionPage() {
   const [format, setFormat] = useState<'csv' | 'yaml'>('csv');
   const [content, setContent] = useState(DEFAULT_CSV);
   const [result, setResult] = useState<any>(null);
+  const [cliEntries, setCliEntries] = useState<any[]>([]);
   const [cleanupMsg, setCleanupMsg] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -69,6 +70,27 @@ export default function BulkProvisionPage() {
     setContent((prev) => `${prev.trimEnd()}\n${additions.join('\n')}`);
   };
 
+  const generateFreshSet = (count: number) => {
+    // Replace editor with a brand-new set starting AFTER the highest existing tenant number
+    // so previously provisioned tenants (e.g. 01..05) are never touched or re-run.
+    const matches = Array.from(content.matchAll(/liveops-bulk-(\d+)/g)).map((m) => parseInt(m[1], 10));
+    const startNum = matches.length ? Math.max(...matches) + 1 : 1;
+
+    const rows: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const idx = String(startNum + i).padStart(2, '0');
+      if (format === 'csv') {
+        rows.push(`liveops-bulk-${idx},bulk${idx}_admin,bulk${idx}-sub`);
+      } else {
+        rows.push(
+          `  - tenant: liveops-bulk-${idx}\n    admin_user: bulk${idx}_admin\n    subtenant: bulk${idx}-sub`
+        );
+      }
+    }
+    setContent(format === 'csv' ? `tenant,admin_user,subtenant\n${rows.join('\n')}` : `tenants:\n${rows.join('\n')}`);
+    setCleanupMsg('');
+  };
+
   const handleDownloadTemplate = () => {
     const ext = format === 'csv' ? 'csv' : 'yaml';
     const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'text/yaml;charset=utf-8';
@@ -98,12 +120,39 @@ export default function BulkProvisionPage() {
     setBusy(true);
     setError('');
     setCleanupMsg('');
+    setCliEntries([
+      {
+        step: 'init',
+        command: `bulk-provision --format ${format} --count ${tenantCount}`,
+        output: `⏳ Submitting ${tenantCount} tenant(s) to DDN Infinia 2.5 /redapi/v1...`,
+        status: 'running',
+      },
+    ]);
+
+    const pollId = window.setInterval(async () => {
+      try {
+        const logRes = await api.getTenantsLiveLog('bulk');
+        if (logRes?.entries?.length) {
+          setCliEntries(logRes.entries);
+        }
+      } catch {
+        // ignore
+      }
+    }, 500);
+
     try {
       const res = await api.bulkProvision(format, content);
       setResult(res);
+      try {
+        const logRes = await api.getTenantsLiveLog('bulk');
+        if (logRes?.entries?.length) setCliEntries(logRes.entries);
+      } catch {
+        // ignore
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
+      window.clearInterval(pollId);
       setBusy(false);
     }
   };
@@ -177,17 +226,25 @@ export default function BulkProvisionPage() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              onClick={() => generateFreshSet(5)}
+              title="Replace list with 5 brand-new tenant names (e.g. 06-10) so already-created tenants are untouched"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+            >
+              <RefreshCw className="h-3.5 w-3.5" /> Generate New Set (5)
+            </button>
+            <button
+              type="button"
               onClick={() => insertMoreTenants(1)}
               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
             >
-              <Plus className="h-3.5 w-3.5" /> Insert +1 Tenant
+              <Plus className="h-3.5 w-3.5" /> +1 Tenant
             </button>
             <button
               type="button"
               onClick={() => insertMoreTenants(5)}
               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
             >
-              <Plus className="h-3.5 w-3.5" /> Insert +5 More
+              <Plus className="h-3.5 w-3.5" /> +5 More
             </button>
             <button
               type="button"
@@ -227,6 +284,48 @@ export default function BulkProvisionPage() {
           >
             <Trash2 className="h-4 w-4" /> Cleanup Bulk Test Tenants
           </button>
+        </div>
+      </div>
+
+      {/* Runtime Live CLI Monitor (Bulk Provisioning) */}
+      <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-slate-200 shadow-xs">
+        <div className="mb-2.5 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
+          <div className="flex items-center gap-2 font-mono text-slate-300">
+            <Terminal className="h-4 w-4 text-blue-400" />
+            <span>Runtime Live CLI Monitor (Bulk Tenant Provisioning)</span>
+          </div>
+          {cliEntries.length > 0 && (
+            <button
+              onClick={() => setCliEntries([])}
+              className="rounded border border-slate-700 px-2 py-0.5 font-mono text-[11px] text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <div className="max-h-56 overflow-y-auto font-mono text-xs leading-relaxed space-y-2">
+          {cliEntries.length === 0 ? (
+            <div className="text-slate-500">
+              $ Waiting for bulk provisioning job... Click "Run Bulk Provisioning" to watch live tenant &amp; subtenant creation on Infinia 2.5.
+            </div>
+          ) : (
+            cliEntries.map((entry, idx) => (
+              <div key={idx} className="space-y-0.5">
+                <div className="text-blue-400">$ {entry.command}</div>
+                <pre
+                  className={`whitespace-pre-wrap pl-4 ${
+                    entry.status === 'running'
+                      ? 'text-sky-300 animate-pulse'
+                      : entry.status === 'warning'
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
+                  }`}
+                >
+                  {entry.output}
+                </pre>
+              </div>
+            ))
+          )}
         </div>
       </div>
 

@@ -34,6 +34,27 @@ export default function TenantsPage() {
   const handleProvision = async () => {
     setBusy(true);
     setError('');
+    setCliEntries([
+      {
+        step: 'init',
+        command: `onboard --tenant ${tenantName} --bucket ${bucketName} --admin ${adminUser}`,
+        output: '⏳ Starting live multi-tenant provisioning on DDN Infinia 2.5...',
+        status: 'running',
+      },
+    ]);
+
+    // Poll live backend progress every 600ms so every step (tenant, subtenant, user, S3 keys, service, bucket) streams live
+    const pollId = window.setInterval(async () => {
+      try {
+        const logRes = await api.getTenantsLiveLog('single');
+        if (logRes?.entries?.length) {
+          setCliEntries(logRes.entries);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    }, 600);
+
     try {
       const res = await api.provisionTenantB({
         tenant_name: tenantName,
@@ -42,12 +63,19 @@ export default function TenantsPage() {
       });
       setProvResult(res);
       if (res.cli_log?.length) {
-        setCliEntries((prev) => [...prev, ...res.cli_log]);
+        setCliEntries(res.cli_log);
       }
       await load();
     } catch (e: any) {
       setError(e.message);
+      try {
+        const logRes = await api.getTenantsLiveLog('single');
+        if (logRes?.entries?.length) setCliEntries(logRes.entries);
+      } catch {
+        // ignore
+      }
     } finally {
+      window.clearInterval(pollId);
       setBusy(false);
     }
   };
@@ -275,7 +303,11 @@ export default function TenantsPage() {
                 <div className="text-blue-400">$ {entry.command}</div>
                 <pre
                   className={`whitespace-pre-wrap pl-4 ${
-                    entry.status === 'warning' ? 'text-amber-300' : 'text-emerald-300'
+                    entry.status === 'running'
+                      ? 'text-sky-300 animate-pulse'
+                      : entry.status === 'warning'
+                      ? 'text-amber-300'
+                      : 'text-emerald-300'
                   }`}
                 >
                   {entry.output}
