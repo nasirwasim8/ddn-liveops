@@ -34,10 +34,15 @@ const NAV_GROUPS: NavGroup[] = [
   {
     heading: 'OPERATIONS',
     items: [
-      { id: 'workloads', label: 'Inference Workloads', icon: Cpu },
-      { id: 'chat', label: 'Live AI Chat', icon: MessageSquare },
       { id: 'runtime', label: 'Runtime Dashboard', icon: Activity },
       { id: 'admin', label: 'Admin Ops Under Load', icon: Sliders },
+    ],
+  },
+  {
+    heading: 'INFERENCE',
+    items: [
+      { id: 'workloads', label: 'Inference Workloads', icon: Cpu },
+      { id: 'chat', label: 'Live AI Chat', icon: MessageSquare },
     ],
   },
   {
@@ -59,10 +64,10 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 const TOP_TABS: { id: TabId; label: string }[] = [
-  { id: 'workloads', label: 'Inference' },
-  { id: 'chat', label: 'Live Chat' },
   { id: 'runtime', label: 'Runtime' },
   { id: 'admin', label: 'Admin Ops' },
+  { id: 'workloads', label: 'Inference' },
+  { id: 'chat', label: 'Live Chat' },
   { id: 'tenants', label: 'Tenants' },
   { id: 'bulk', label: 'Bulk' },
   { id: 'explorer', label: 'Infinia Explorer' },
