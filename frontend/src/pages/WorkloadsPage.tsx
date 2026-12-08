@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   FileCode2,
   Gauge,
+  Info,
   Play,
   Power,
   Rocket,
@@ -22,6 +25,10 @@ export default function WorkloadsPage() {
   const [profileA, setProfileA] = useState('medium');
   const [profileB, setProfileB] = useState('small');
   const [lmcacheDoc, setLmcacheDoc] = useState<any>(null);
+  const [expandedInfo, setExpandedInfo] = useState<{ tenant_a: boolean; tenant_b: boolean }>({
+    tenant_a: false,
+    tenant_b: false,
+  });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -424,6 +431,61 @@ export default function WorkloadsPage() {
                   Last error: {worker.last_error}
                 </div>
               )}
+
+              {/* Collapsible Workload Details (collapsed by default for clean presentation) */}
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedInfo((prev) => ({ ...prev, [slot]: !prev[slot] }))
+                  }
+                  className="flex w-full items-center justify-between text-left text-xs font-medium text-slate-500 hover:text-blue-600 transition"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Info className="h-3.5 w-3.5 text-blue-500" />
+                    How {slot === 'tenant_a' ? 'Job A' : 'Job B'} runs & what it measures
+                  </span>
+                  {expandedInfo[slot] ? (
+                    <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                  )}
+                </button>
+                {expandedInfo[slot] && (
+                  <div className="mt-2.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 text-xs leading-relaxed text-slate-600 space-y-1.5">
+                    {mode === 'vllm_inference' ? (
+                      <>
+                        <p>
+                          <strong className="text-slate-800">Client Pattern:</strong> 1 dedicated continuous worker submits live streaming prompts every ~3s to{' '}
+                          <span className="font-mono text-slate-800">vLLM (:{vllm?.port})</span> across a rotating pool of 40–120 simulated enterprise user sessions.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">KV-Cache Offload &amp; Reuse:</strong> New sessions compute GPU prefill and write real{' '}
+                          <span className="font-mono text-slate-800">BFLOAT16</span> KV tensor blocks to{' '}
+                          <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-a'}</span> via S3 PUT; returning sessions pull cached blocks back via S3 GET so the GPU skips redundant prefill (reflected in <strong>TTFT</strong>).
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">S3 Latency Telemetry:</strong> Runs 5 live S3 probes per tick against{' '}
+                          <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-a'}</span> while LMCache is active to track real-time Infinia <strong>p50 / p99</strong> responsiveness.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          <strong className="text-slate-800">Client Pattern:</strong> 1 independent concurrent worker executes a continuous 50/50 mix of real S3 <strong>PUT</strong> and <strong>GET</strong> KV-chunk objects (256 KB each, 6 ops per ~3s tick) against{' '}
+                          <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-b'}</span>.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">Multi-Tenant Isolation:</strong> Authenticates with {slot === 'tenant_a' ? "Tenant A's" : "Tenant B's"} dedicated Infinia S3 credentials and isolated bucket to prove concurrent traffic runs side-by-side with zero cross-tenant interference.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">S3 Latency Telemetry:</strong> Measures direct S3 PUT/GET round-trip <strong>p50 / p99</strong> latency, <strong>ops/s</strong>, and <strong>MB/s</strong> on Infinia.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           );
         })}
