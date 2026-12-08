@@ -214,7 +214,7 @@ export default function InfiniaExplorerPage() {
                 tenantKey === 'tenant_a' ? 'bg-blue-600 text-white' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              Tenant A
+              Tenant A (red)
             </button>
             <button
               onClick={() => setTenantKey('tenant_b')}

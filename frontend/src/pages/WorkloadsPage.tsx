@@ -340,6 +340,9 @@ export default function WorkloadsPage() {
                   <h2 className="text-base font-semibold text-slate-900">
                     {slot === 'tenant_a' ? 'Job A — Tenant A' : 'Job B — Tenant B'}
                   </h2>
+                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                    {worker?.tenant_name || (slot === 'tenant_a' ? 'red' : 'liveops-tenant-b')}
+                  </span>
                 </div>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
