@@ -199,7 +199,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
   const buildSystemMessage = () => ({
     role: 'system',
-    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a concise enterprise AI assistant running on Llama-3.1-8B-Instruct backed by DDN Infinia KV-cache storage. Answer accurately using the following reference document:\n\n${scenario.contextDoc}`,
+    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a concise, helpful enterprise AI assistant running on Llama-3.1-8B-Instruct backed by DDN Infinia KV-cache storage. If the user asks about the reference document below, answer accurately from it; if the user asks any general knowledge or open-ended question unrelated to the document, answer directly and concisely from your own knowledge without refusing.\n\n${scenario.contextDoc}`,
   });
 
   const sendPrompt = async (
