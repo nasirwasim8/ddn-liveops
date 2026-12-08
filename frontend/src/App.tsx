@@ -98,8 +98,6 @@ export default function App() {
             <div className="flex items-center gap-2 text-xs font-semibold tracking-wide">
               <span className="text-slate-400">BUILD.DDN:</span>
               <span className="-ml-2 text-red-600">INFINIA</span>
-              <span className="text-slate-300">|</span>
-              <span className="text-slate-600">INFERENCE DEMO</span>
             </div>
             <span className="hidden rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700 md:inline-block">
               INFINIA INFERENCE DEMO
