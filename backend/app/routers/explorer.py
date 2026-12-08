@@ -139,8 +139,13 @@ def list_explorer_objects(
                         "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
                     }
                 )
-        # Most recent first
-        objs.sort(key=lambda x: (x["last_modified"], x.get("version_id", "")), reverse=True)
+        # Most recent first; for versioned views keep numeric VersionId ordering (v10 > v9 > v2 > v1)
+        def _ver_sort_key(x):
+            vid = str(x.get("version_id") or "")
+            vid_num = int(vid) if vid.isdigit() else -1
+            return (x["last_modified"], vid_num, vid)
+
+        objs.sort(key=_ver_sort_key, reverse=True)
         return {
             "mode": "live",
             "bucket": bucket,
@@ -153,6 +158,59 @@ def list_explorer_objects(
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+def _purge_keys_with_versions(s3, bucket: str, target_keys: List[str]) -> int:
+    """Permanently delete keys including all S3 Versions and DeleteMarkers on versioned buckets."""
+    key_set = set(k for k in target_keys if k)
+    if not key_set:
+        return 0
+
+    to_delete = []
+    # Use common prefix when possible to keep list_object_versions fast
+    prefix = ""
+    if len(key_set) == 1:
+        prefix = next(iter(key_set))
+    else:
+        first = next(iter(key_set))
+        if "/" in first:
+            cand = first.split("/", 1)[0] + "/"
+            if all(k.startswith(cand) for k in key_set):
+                prefix = cand
+
+    try:
+        kwargs = {"Bucket": bucket, "MaxKeys": 1000}
+        if prefix:
+            kwargs["Prefix"] = prefix
+        while True:
+            resp = s3.list_object_versions(**kwargs)
+            for item in resp.get("Versions", []):
+                if item["Key"] in key_set:
+                    entry = {"Key": item["Key"]}
+                    if item.get("VersionId"):
+                        entry["VersionId"] = item["VersionId"]
+                    to_delete.append(entry)
+            for dm in resp.get("DeleteMarkers", []):
+                if dm["Key"] in key_set:
+                    entry = {"Key": dm["Key"]}
+                    if dm.get("VersionId"):
+                        entry["VersionId"] = dm["VersionId"]
+                    to_delete.append(entry)
+            if not resp.get("IsTruncated"):
+                break
+            kwargs["KeyMarker"] = resp.get("NextKeyMarker", "")
+            if resp.get("NextVersionIdMarker"):
+                kwargs["VersionIdMarker"] = resp["NextVersionIdMarker"]
+    except Exception:
+        # Fallback if bucket doesn't support list_object_versions
+        to_delete = [{"Key": k} for k in key_set]
+
+    if not to_delete:
+        to_delete = [{"Key": k} for k in key_set]
+
+    for i in range(0, len(to_delete), 1000):
+        s3.delete_objects(Bucket=bucket, Delete={"Objects": to_delete[i : i + 1000]})
+    return len(key_set)
+
+
 @router.delete("/explorer/buckets/{bucket}/objects")
 def delete_explorer_object(bucket: str, key: str = Query(...), tenant_key: str = Query("tenant_a")):
     if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
@@ -162,7 +220,7 @@ def delete_explorer_object(bucket: str, key: str = Query(...), tenant_key: str =
         )
     try:
         s3 = get_s3_client(tenant_key)
-        s3.delete_object(Bucket=bucket, Key=key)
+        _purge_keys_with_versions(s3, bucket, [key])
         return {"status": "deleted", "bucket": bucket, "key": key}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -175,7 +233,7 @@ class BatchDeleteRequest(BaseModel):
 
 @router.post("/explorer/buckets/{bucket}/delete-batch")
 def delete_explorer_batch(bucket: str, req: BatchDeleteRequest, tenant_key: str = Query("tenant_a")):
-    """Bulk-delete selected keys (or all objects) inside a 'liveops-*' bucket."""
+    """Bulk-delete selected keys (or all objects + versions) inside a 'liveops-*' bucket."""
     if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
         raise HTTPException(
             status_code=403,
@@ -186,21 +244,28 @@ def delete_explorer_batch(bucket: str, req: BatchDeleteRequest, tenant_key: str 
         deleted_count = 0
         if req.delete_all:
             while True:
-                resp = s3.list_objects_v2(Bucket=bucket, MaxKeys=1000)
-                contents = resp.get("Contents", [])
-                if not contents:
+                resp = s3.list_object_versions(Bucket=bucket, MaxKeys=1000)
+                batch = []
+                for item in resp.get("Versions", []):
+                    entry = {"Key": item["Key"]}
+                    if item.get("VersionId"):
+                        entry["VersionId"] = item["VersionId"]
+                    batch.append(entry)
+                for dm in resp.get("DeleteMarkers", []):
+                    entry = {"Key": dm["Key"]}
+                    if dm.get("VersionId"):
+                        entry["VersionId"] = dm["VersionId"]
+                    batch.append(entry)
+                if not batch:
                     break
-                batch = [{"Key": o["Key"]} for o in contents]
-                s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
+                for i in range(0, len(batch), 1000):
+                    s3.delete_objects(Bucket=bucket, Delete={"Objects": batch[i : i + 1000]})
                 deleted_count += len(batch)
                 if not resp.get("IsTruncated"):
                     break
         else:
             keys = [k for k in req.keys if k]
-            for i in range(0, len(keys), 1000):
-                batch = [{"Key": k} for k in keys[i : i + 1000]]
-                s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
-                deleted_count += len(batch)
+            deleted_count = _purge_keys_with_versions(s3, bucket, keys)
         return {"status": "deleted", "bucket": bucket, "deleted_count": deleted_count}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

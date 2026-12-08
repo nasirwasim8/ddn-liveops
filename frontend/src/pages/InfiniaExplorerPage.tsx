@@ -16,6 +16,7 @@ export default function InfiniaExplorerPage() {
   const [objectsData, setObjectsData] = useState<any>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
+  const [activePrefix, setActivePrefix] = useState('');
   const [showVersions, setShowVersions] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   const [tenantName, setTenantName] = useState('');
@@ -29,6 +30,9 @@ export default function InfiniaExplorerPage() {
     setLoading(true);
     setError('');
     setSelectedKeys(new Set());
+    setSearchQuery('');
+    setActivePrefix('');
+    setShowVersions(false);
     try {
       const res = await api.getExplorerBuckets(tk);
       setBuckets(res.buckets || []);
@@ -36,7 +40,7 @@ export default function InfiniaExplorerPage() {
       const primary = res.buckets?.find((b: any) => b.is_primary)?.name || res.buckets?.[0]?.name || '';
       setSelectedBucket(primary);
       if (primary) {
-        await loadObjects(primary, tk);
+        await loadObjects(primary, tk, '', false);
       } else {
         setObjectsData(null);
       }
@@ -52,7 +56,7 @@ export default function InfiniaExplorerPage() {
   const loadObjects = async (
     bucket: string,
     tk: 'tenant_a' | 'tenant_b' = tenantKey,
-    prefix = '',
+    prefix = activePrefix,
     versions = showVersions
   ) => {
     if (!bucket) return;
@@ -84,13 +88,30 @@ export default function InfiniaExplorerPage() {
   const allObjects: any[] = searchQuery.trim()
     ? rawObjects.filter((o) => o.key.toLowerCase().includes(searchQuery.trim().toLowerCase()))
     : rawObjects;
-  const allSelected = allObjects.length > 0 && selectedKeys.size === allObjects.length;
+
+  // Group objects by key when showing all versions so each file renders as a collapsible parent row
+  const groupedVersions = React.useMemo(() => {
+    if (!showVersions) return [];
+    const map = new Map<string, any[]>();
+    for (const obj of allObjects) {
+      if (!map.has(obj.key)) map.set(obj.key, []);
+      map.get(obj.key)!.push(obj);
+    }
+    return Array.from(map.entries()).map(([key, versions]) => ({
+      key,
+      versions,
+      latest: versions.find((v) => v.is_latest) || versions[0],
+    }));
+  }, [allObjects, showVersions]);
+
+  const selectableKeys = showVersions ? groupedVersions.map((g) => g.key) : allObjects.map((o) => o.key);
+  const allSelected = selectableKeys.length > 0 && selectedKeys.size === selectableKeys.length;
 
   const toggleSelectAll = () => {
     if (allSelected) {
       setSelectedKeys(new Set());
     } else {
-      setSelectedKeys(new Set(allObjects.map((o) => o.key)));
+      setSelectedKeys(new Set(selectableKeys));
     }
   };
 
@@ -112,27 +133,13 @@ export default function InfiniaExplorerPage() {
     });
   };
 
-  // Group objects by key when showing all versions so each file renders as a collapsible parent row
-  const groupedVersions = React.useMemo(() => {
-    if (!showVersions) return [];
-    const map = new Map<string, any[]>();
-    for (const obj of allObjects) {
-      if (!map.has(obj.key)) map.set(obj.key, []);
-      map.get(obj.key)!.push(obj);
-    }
-    return Array.from(map.entries()).map(([key, versions]) => ({
-      key,
-      versions,
-      latest: versions.find((v) => v.is_latest) || versions[0],
-    }));
-  }, [allObjects, showVersions]);
-
   const handleDeleteObj = async (key: string) => {
     if (!selectedBucket) return;
     setStatusMsg('');
     try {
       await api.deleteExplorerObject(selectedBucket, key, tenantKey);
-      await loadObjects(selectedBucket, tenantKey, showVersions ? searchQuery : '', showVersions);
+      setStatusMsg(`Permanently deleted '${key}' (including all versions) from '${selectedBucket}'.`);
+      await loadObjects(selectedBucket, tenantKey, activePrefix, showVersions);
     } catch (e: any) {
       setError(e.message);
     }
@@ -148,7 +155,7 @@ export default function InfiniaExplorerPage() {
       setStatusMsg(
         `Restored v${res.source_version_id} of '${res.key}' as new LATEST (v${res.new_version_id}, ${formatBytes(res.size)}) in ${res.duration_ms} ms.`
       );
-      await loadObjects(selectedBucket, tenantKey, searchQuery, true);
+      await loadObjects(selectedBucket, tenantKey, activePrefix, true);
       setExpandedKeys((prev) => new Set(prev).add(key));
     } catch (e: any) {
       setError(e.message);
@@ -163,15 +170,15 @@ export default function InfiniaExplorerPage() {
     setError('');
     setStatusMsg('');
     try {
-      const deleteAll = allSelected && allObjects.length >= 200;
+      const deleteAll = !activePrefix && !showVersions && !searchQuery.trim() && allSelected && allObjects.length >= 200;
       const res = await api.deleteExplorerBatch(
         selectedBucket,
         Array.from(selectedKeys),
         deleteAll,
         tenantKey
       );
-      setStatusMsg(`Deleted ${res.deleted_count} object(s) from '${selectedBucket}'.`);
-      await loadObjects(selectedBucket, tenantKey);
+      setStatusMsg(`Permanently deleted ${res.deleted_count} object(s) (including all versions) from '${selectedBucket}'.`);
+      await loadObjects(selectedBucket, tenantKey, activePrefix, showVersions);
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -254,7 +261,10 @@ export default function InfiniaExplorerPage() {
                     onClick={() => {
                       setSelectedBucket(b.name);
                       setStatusMsg('');
-                      loadObjects(b.name, tenantKey);
+                      setSearchQuery('');
+                      setActivePrefix('');
+                      setShowVersions(false);
+                      loadObjects(b.name, tenantKey, '', false);
                     }}
                     className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm transition ${
                       active
@@ -298,7 +308,7 @@ export default function InfiniaExplorerPage() {
               )}
               {selectedBucket && (
                 <button
-                  onClick={() => loadObjects(selectedBucket, tenantKey)}
+                  onClick={() => loadObjects(selectedBucket, tenantKey, activePrefix, showVersions)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> Refresh Objects
@@ -308,7 +318,7 @@ export default function InfiniaExplorerPage() {
           </div>
 
           {/* Search & Quick Filter Bar */}
-          {rawObjects.length > 0 && (
+          {selectedBucket && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <div className="relative flex-1 min-w-[220px]">
                 <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
@@ -334,12 +344,13 @@ export default function InfiniaExplorerPage() {
                     key={f.label}
                     onClick={() => {
                       setSearchQuery(f.q);
+                      setActivePrefix(f.serverPrefix);
                       setShowVersions(f.versions);
                       setSelectedKeys(new Set());
                       if (selectedBucket) loadObjects(selectedBucket, tenantKey, f.serverPrefix, f.versions);
                     }}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                      searchQuery === f.q
+                      searchQuery === f.q && showVersions === f.versions
                         ? 'bg-blue-600 text-white'
                         : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                     }`}
