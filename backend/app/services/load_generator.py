@@ -144,9 +144,14 @@ class TenantWorkloadWorker:
         self.last_error = None
         self._thread = threading.Thread(target=self._run_loop, name=f"liveops-{self.tenant_key}", daemon=True)
         self._thread.start()
+        is_noisy = workload_mode == "noisy_neighbor"
         metrics_store.record_event(
-            category="workload",
-            label=f"Started {self.tenant_key} ({workload_mode})",
+            category="noisy" if is_noisy else "workload",
+            label=(
+                f"Noisy Neighbor Burst STARTED on {self.tenant_key} (2MB PUT/GET + List/Delete)"
+                if is_noisy
+                else f"Started {self.tenant_key} ({workload_mode})"
+            ),
             tenant=self.tenant_key,
             status="success",
             details={"workload_mode": workload_mode, "interval_sec": self.interval_sec},
@@ -160,9 +165,14 @@ class TenantWorkloadWorker:
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=5.0)
         self.running = False
+        is_noisy = self.workload_mode == "noisy_neighbor"
         metrics_store.record_event(
-            category="workload",
-            label=f"Stopped {self.tenant_key}",
+            category="noisy" if is_noisy else "workload",
+            label=(
+                f"Noisy Neighbor Burst STOPPED on {self.tenant_key}"
+                if is_noisy
+                else f"Stopped {self.tenant_key}"
+            ),
             tenant=self.tenant_key,
             status="success",
         )
@@ -198,6 +208,8 @@ class TenantWorkloadWorker:
                     sample = self._tick_dryrun()
                 elif self.workload_mode == "vllm_inference":
                     sample = self._tick_vllm()
+                elif self.workload_mode == "noisy_neighbor":
+                    sample = self._tick_noisy_neighbor()
                 else:
                     sample = self._tick_s3_soak()
 
@@ -307,6 +319,71 @@ class TenantWorkloadWorker:
             "throughput_mbps": round(mbps, 2),
             "error_count": errors,
             "cache_status": "s3_soak",
+            "session_id": 0,
+        }
+
+    def _tick_noisy_neighbor(self) -> Dict[str, Any]:
+        """Heavy S3 data-plane burst (2 MB PUT/GET + ListObjectsV2 + HeadObject + Delete churn) on isolated tenant bucket."""
+        s3 = get_s3_client(self.tenant_key)
+        bucket = ensure_bucket(self.tenant_key)
+        payload = os.urandom(2 * 1024 * 1024)  # 2 MB burst payload
+        latencies_ms: List[float] = []
+        bytes_xfer = 0
+        errors = 0
+        t0 = time.perf_counter()
+
+        # 12 mixed heavy data-plane operations per ~3s tick
+        for i in range(12):
+            op_start = time.perf_counter()
+            try:
+                if i % 4 == 0 or not self._key_ring:
+                    # Heavy 2 MB PUT
+                    key = f"noisy-burst/{self.tenant_key}/blob-{int(time.time() * 1000)}-{i}.bin"
+                    s3.put_object(Bucket=bucket, Key=key, Body=payload)
+                    self._key_ring.append(key)
+                    bytes_xfer += len(payload)
+                    # Bounded ring (max 30 objects = ~60 MB) so lab storage never fills up
+                    if len(self._key_ring) > 30:
+                        old_key = self._key_ring.pop(0)
+                        try:
+                            s3.delete_object(Bucket=bucket, Key=old_key)
+                        except Exception:
+                            pass
+                elif i % 4 == 1:
+                    # Heavy 2 MB GET
+                    key = random.choice(self._key_ring)
+                    resp = s3.get_object(Bucket=bucket, Key=key)
+                    data = resp["Body"].read()
+                    bytes_xfer += len(data)
+                elif i % 4 == 2:
+                    # Metadata scan (ListObjectsV2)
+                    s3.list_objects_v2(Bucket=bucket, Prefix=f"noisy-burst/{self.tenant_key}/", MaxKeys=100)
+                else:
+                    # Metadata stat (HeadObject)
+                    key = random.choice(self._key_ring)
+                    s3.head_object(Bucket=bucket, Key=key)
+                latencies_ms.append((time.perf_counter() - op_start) * 1000.0)
+                self.total_ops += 1
+            except Exception:
+                errors += 1
+
+        elapsed = max(0.001, time.perf_counter() - t0)
+        p50 = statistics.median(latencies_ms) if latencies_ms else 0.0
+        p99 = _percentile(latencies_ms, 99) if latencies_ms else 0.0
+        ops_s = len(latencies_ms) / elapsed
+        mbps = (bytes_xfer / (1024 * 1024)) / elapsed
+
+        return {
+            "ts": time.time(),
+            "workload_mode": "noisy_neighbor",
+            "ttft_ms": 0.0,
+            "tokens_per_sec": 0.0,
+            "s3_p50_ms": round(p50, 2),
+            "s3_p99_ms": round(p99, 2),
+            "ops_per_sec": round(ops_s, 2),
+            "throughput_mbps": round(mbps, 2),
+            "error_count": errors,
+            "cache_status": "noisy_neighbor_burst",
             "session_id": 0,
         }
 

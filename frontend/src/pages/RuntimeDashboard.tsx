@@ -333,6 +333,36 @@ export default function RuntimeDashboard() {
         </div>
       </div>
 
+      {/* Compact Tenant A vs Tenant B Live Isolation Strip (only visible while Tenant B is running) */}
+      {tenantBWorker?.running && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50/70 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="rounded-full bg-purple-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+              {tenantBWorker.workload_mode === 'noisy_neighbor' ? 'NOISY NEIGHBOR ACTIVE' : 'CONCURRENT TENANT B'}
+            </span>
+            <span className="font-medium text-purple-900">
+              Tenant B (<span className="font-mono">{tenantBWorker.bucket}</span>):{' '}
+              <strong className="font-mono">
+                {tenantBWorker.last_sample?.throughput_mbps ?? 0} MB/s · {tenantBWorker.last_sample?.ops_per_sec ?? 0} ops/s · p99{' '}
+                {tenantBWorker.last_sample?.s3_p99_ms ?? 0} ms
+              </strong>
+            </span>
+          </div>
+          <div className="flex items-center gap-2 text-slate-700">
+            <span>
+              Tenant A Isolation:{' '}
+              <strong className="font-mono text-blue-700">
+                TTFT {tenantAWorker?.last_sample?.ttft_ms ? `${tenantAWorker.last_sample.ttft_ms} ms` : `${statsA?.avg_ttft_ms || 0} ms`}
+              </strong>
+            </span>
+            <span className="text-slate-300">|</span>
+            <span className="font-semibold text-emerald-700">
+              Errors: {statsA?.total_errors || 0}
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Main Latency & Event Marker Chart */}
       <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

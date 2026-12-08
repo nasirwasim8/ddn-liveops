@@ -398,6 +398,9 @@ export default function WorkloadsPage() {
                 >
                   <option value="vllm_inference">vLLM + LMCache Inference (GPU / P1)</option>
                   <option value="s3_soak">S3 KV-Chunk Soak (No GPU / P0)</option>
+                  {slot === 'tenant_b' && (
+                    <option value="noisy_neighbor">Noisy Neighbor Burst (2MB PUT/GET + List/Delete)</option>
+                  )}
                 </select>
                 {mode === 'vllm_inference' && (
                   <select
@@ -506,6 +509,19 @@ export default function WorkloadsPage() {
                         <p>
                           <strong className="text-slate-800">S3 Latency Telemetry:</strong> Runs 5 live S3 probes per tick against{' '}
                           <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-a'}</span> while LMCache is active to track real-time Infinia <strong>p50 / p99</strong> responsiveness.
+                        </p>
+                      </>
+                    ) : mode === 'noisy_neighbor' ? (
+                      <>
+                        <p>
+                          <strong className="text-slate-800">Noisy Neighbor Burst:</strong> 1 aggressive concurrent worker executes 12 mixed heavy S3 data-plane ops every ~3s — <strong>2 MB PUT</strong>, <strong>2 MB GET</strong>, <strong>ListObjectsV2</strong>, <strong>HeadObject</strong>, and rolling <strong>DeleteObject</strong> churn against{' '}
+                          <span className="font-mono text-purple-700">{worker?.bucket || 'liveops-kv-b'}</span>.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">What It Proves:</strong> Stresses Infinia's data plane and metadata engine simultaneously under Tenant B while Tenant A serves live LLM inference — proving strict tenant isolation and zero errors.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">Dashboard Markers:</strong> Stamps only clean <strong>START</strong> and <strong>STOP</strong> event markers (never floods the chart) while plotting Tenant B's purple p99 line live.
                         </p>
                       </>
                     ) : (

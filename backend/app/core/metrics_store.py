@@ -340,6 +340,7 @@ class MetricsStore:
         fulfilled_rows = [r for r in rows if int(r.get("error_count") or 0) == 0]
         vllm_rows = [r for r in fulfilled_rows if str(r.get("workload_mode") or "").startswith("vllm_inference")]
         soak_rows = [r for r in fulfilled_rows if str(r.get("workload_mode") or "").startswith("s3_soak")]
+        noisy_rows = [r for r in fulfilled_rows if str(r.get("workload_mode") or "").startswith("noisy_neighbor")]
 
         prefill_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_miss_prefill"]
         reuse_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_hit_reuse"]
@@ -373,6 +374,8 @@ class MetricsStore:
                 "Recorded prior to per-request cache_status tracking",
             ])
         raw_writer.writerow(["S3 KV-Chunk Soak Batches Fulfilled", len(soak_rows), "Direct S3 PUT/GET batches (6 ops/tick)"])
+        if noisy_rows:
+            raw_writer.writerow(["Noisy Neighbor Burst Batches Fulfilled", len(noisy_rows), "Heavy 2MB PUT/GET + List/Head/Delete churn (12 ops/tick)"])
         raw_writer.writerow(["Overall Avg S3 p50 / p99 (ms)", f"{_avg(fulfilled_rows, 's3_p50_ms')} / {_avg(fulfilled_rows, 's3_p99_ms')}", "Infinia S3 latency across all fulfilled samples"])
         raw_writer.writerow([])
 
