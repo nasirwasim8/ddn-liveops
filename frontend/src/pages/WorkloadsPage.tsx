@@ -8,11 +8,7 @@ import {
   Gauge,
   Info,
   Play,
-  Power,
   Rocket,
-  RotateCcw,
-  ShieldAlert,
-  ShieldCheck,
   Square,
   Terminal,
 } from 'lucide-react';
@@ -47,32 +43,6 @@ export default function WorkloadsPage() {
     const id = setInterval(load, 2500);
     return () => clearInterval(id);
   }, []);
-
-  const handlePauseKv = async () => {
-    setBusy('pause_kv');
-    setError('');
-    try {
-      await api.pauseKvDemo();
-      await load();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const handleRestoreKv = async () => {
-    setBusy('restore_kv');
-    setError('');
-    try {
-      await api.restoreKvDemo();
-      await load();
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(null);
-    }
-  };
 
   const handleLaunchVllm = async () => {
     setBusy('launch_vllm');
@@ -137,7 +107,6 @@ export default function WorkloadsPage() {
     }
   };
 
-  const guard = data?.kv_demo_guard;
   const gpu = data?.gpu;
   const vllmA = data?.vllm?.tenant_a;
   const terminal = data?.terminal;
@@ -217,7 +186,7 @@ export default function WorkloadsPage() {
               </span>
             ) : (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-                Live Ops vLLM (:11010): STOPPED
+                vLLM Server (:11010): STOPPED
               </span>
             )}
           </div>
@@ -251,43 +220,14 @@ export default function WorkloadsPage() {
           </div>
         )}
 
-        {/* KV Demo Resource Guard Banner */}
-        {guard && (
-          <div
-            className={`flex items-center gap-3 rounded-xl border p-3.5 text-xs ${
-              guard.safe_to_start_inference
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-amber-200 bg-amber-50 text-amber-900'
-            }`}
-          >
-            {guard.safe_to_start_inference ? (
-              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-            ) : (
-              <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600" />
-            )}
-            <span>
-              <strong>KV-Demo Guard (Port {guard.guard_port}):</strong> {guard.message}
-            </span>
-          </div>
-        )}
-
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            disabled={busy !== null || !guard?.kv_demo_active}
-            onClick={handlePauseKv}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40"
-          >
-            <Power className="h-4 w-4" />
-            {busy === 'pause_kv' ? 'Freeing GPU...' : '1. Pause KV Demo & Free GPU'}
-          </button>
-
           {/* Model Selector Dropdown */}
           <select
             value={selectedModelPath}
             disabled={busy !== null || vllmA?.status === 'running' || vllmA?.status === 'starting'}
             onChange={(e) => setSelectedModelPath(e.target.value)}
-            title="Select LLM model to launch on vLLM (:11010)"
+            title="Select LLM model to run on vLLM Server (:11010)"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none disabled:opacity-50"
           >
             {(data?.models || [
@@ -302,12 +242,12 @@ export default function WorkloadsPage() {
           </select>
 
           <button
-            disabled={busy !== null || guard?.kv_demo_active || vllmA?.status === 'running' || vllmA?.status === 'starting'}
+            disabled={busy !== null || vllmA?.status === 'running' || vllmA?.status === 'starting'}
             onClick={handleLaunchVllm}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-indigo-700 disabled:opacity-40"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40"
           >
             <Rocket className="h-4 w-4" />
-            {busy === 'launch_vllm' ? 'Launching...' : '2. Launch Live Ops vLLM (:11010)'}
+            {busy === 'launch_vllm' ? 'Starting...' : 'Start vLLM Server'}
           </button>
 
           <button
@@ -315,15 +255,7 @@ export default function WorkloadsPage() {
             onClick={handleStopVllm}
             className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
           >
-            <Square className="h-4 w-4" /> Stop Live Ops vLLM
-          </button>
-
-          <button
-            disabled={busy !== null || guard?.kv_demo_active}
-            onClick={handleRestoreKv}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-          >
-            <RotateCcw className="h-4 w-4 text-emerald-600" /> Restore KV Demo (ddn-vllm)
+            <Square className="h-4 w-4" /> Stop vLLM Server
           </button>
         </div>
 
@@ -343,7 +275,7 @@ export default function WorkloadsPage() {
             {terminal?.cli_lines?.length ? `\n${terminal.cli_lines.join('\n')}\n` : ''}
             {terminal?.vllm_log_lines?.length
               ? `\n--- vLLM (:11010) Server Log ---\n${terminal.vllm_log_lines.slice(-25).join('\n')}`
-              : '\nClick "1. Pause KV Demo & Free GPU" to release VRAM, then "2. Launch Live Ops vLLM (:11010)" to load Llama-3.1-8B-Instruct.'}
+              : '\nSelect a model above and click "Start vLLM Server" to load it onto the GPU with Infinia KV-cache offloading.'}
           </pre>
         </div>
       </div>

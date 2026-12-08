@@ -168,7 +168,7 @@ export default function RuntimeDashboard() {
             <div>
               <div className="flex items-center gap-2.5">
                 <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                  DDN Infinia Live Ops Engine
+                  DDN Infinia — Inference Demo
                 </h1>
                 <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
                   Release 2.5

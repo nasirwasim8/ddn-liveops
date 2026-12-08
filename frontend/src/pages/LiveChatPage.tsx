@@ -605,7 +605,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
             placeholder={
               vllmRunning
                 ? 'Or type any live question from the audience and press Enter...'
-                : 'Launch Live Ops vLLM (:11010) on Inference Workloads to enable live chat...'
+                : 'Start the vLLM Server (:11010) on Inference Workloads to enable live chat...'
             }
             className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-50"
           />

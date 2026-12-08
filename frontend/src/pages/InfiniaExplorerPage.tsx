@@ -223,7 +223,7 @@ export default function InfiniaExplorerPage() {
               </span>
             </div>
             <p className="text-sm text-slate-500">
-              Browse live Infinia S3 buckets and objects (including real Llama-3.1-8B BFLOAT16 KV-cache tensors) directly inside Live Ops.
+              Browse live Infinia S3 buckets and objects (including real BFLOAT16 KV-cache tensors) directly inside Infinia Inference Demo.
             </p>
           </div>
         </div>
