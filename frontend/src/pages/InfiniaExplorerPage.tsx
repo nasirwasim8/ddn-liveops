@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Database, Folder, HardDrive, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Database, Folder, HardDrive, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 
 function formatBytes(bytes: number): string {
@@ -21,6 +21,7 @@ export default function InfiniaExplorerPage() {
   const [tenantName, setTenantName] = useState('');
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [restoringVer, setRestoringVer] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -131,9 +132,28 @@ export default function InfiniaExplorerPage() {
     setStatusMsg('');
     try {
       await api.deleteExplorerObject(selectedBucket, key, tenantKey);
-      await loadObjects(selectedBucket, tenantKey);
+      await loadObjects(selectedBucket, tenantKey, showVersions ? searchQuery : '', showVersions);
     } catch (e: any) {
       setError(e.message);
+    }
+  };
+
+  const handleRestoreVersion = async (key: string, versionId: string) => {
+    if (!selectedBucket) return;
+    setRestoringVer(`${key}:${versionId}`);
+    setError('');
+    setStatusMsg('');
+    try {
+      const res = await api.restoreExplorerVersion(selectedBucket, key, versionId, tenantKey);
+      setStatusMsg(
+        `Restored v${res.source_version_id} of '${res.key}' as new LATEST (v${res.new_version_id}, ${formatBytes(res.size)}) in ${res.duration_ms} ms.`
+      );
+      await loadObjects(selectedBucket, tenantKey, searchQuery, true);
+      setExpandedKeys((prev) => new Set(prev).add(key));
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setRestoringVer(null);
     }
   };
 
@@ -442,8 +462,25 @@ export default function InfiniaExplorerPage() {
                                   <td className="py-2 pr-4 whitespace-nowrap text-xs text-slate-500">
                                     {ver.last_modified ? new Date(ver.last_modified).toLocaleString() : '—'}
                                   </td>
-                                  <td className="py-2 text-right text-[11px] font-mono text-slate-400">
-                                    {ver.is_latest ? 'Active' : 'Historical'}
+                                  <td className="py-2 text-right whitespace-nowrap">
+                                    {ver.is_latest ? (
+                                      <span className="text-[11px] font-mono font-semibold text-emerald-600">
+                                        Active Latest
+                                      </span>
+                                    ) : (
+                                      canDelete && (
+                                        <button
+                                          disabled={restoringVer !== null}
+                                          onClick={() => handleRestoreVersion(group.key, ver.version_id)}
+                                          className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 disabled:opacity-50"
+                                        >
+                                          <RotateCcw className="h-3 w-3" />
+                                          {restoringVer === `${group.key}:${ver.version_id}`
+                                            ? 'Restoring...'
+                                            : 'Restore as Latest'}
+                                        </button>
+                                      )
+                                    )}
                                   </td>
                                 </tr>
                               ))}

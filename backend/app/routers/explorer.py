@@ -3,12 +3,14 @@ Infinia Explorer Router (copied/adapted cleanly from Infinia 101, 100% isolated)
 - Lists buckets for Tenant A / Tenant B (explicitly hides other demo buckets like ddn-kv-cache-01).
 - Browses objects (e.g. Llama-3.1-8B-Instruct BFLOAT16 KV tensors in liveops-kv-a) with size & timestamps.
 """
+import time
 from typing import List, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.core.config import FORBIDDEN_BUCKETS, get_s3_client, get_tenant_config, load_config
+from app.core.metrics_store import metrics_store
 
 router = APIRouter()
 
@@ -200,5 +202,48 @@ def delete_explorer_batch(bucket: str, req: BatchDeleteRequest, tenant_key: str 
                 s3.delete_objects(Bucket=bucket, Delete={"Objects": batch})
                 deleted_count += len(batch)
         return {"status": "deleted", "bucket": bucket, "deleted_count": deleted_count}
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+class RestoreVersionRequest(BaseModel):
+    key: str
+    version_id: str
+
+
+@router.post("/explorer/buckets/{bucket}/restore-version")
+def restore_object_version(bucket: str, req: RestoreVersionRequest, tenant_key: str = Query("tenant_a")):
+    """Roll back / promote a historical S3 object version to become the new LATEST version."""
+    if _is_protected_bucket(bucket) or not bucket.startswith("liveops-"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Safety guardrail: version restore is only permitted inside 'liveops-*' buckets (not '{bucket}').",
+        )
+    t0 = time.perf_counter()
+    try:
+        s3 = get_s3_client(tenant_key)
+        src = s3.get_object(Bucket=bucket, Key=req.key, VersionId=req.version_id)
+        body = src["Body"].read()
+        ctype = src.get("ContentType") or "application/octet-stream"
+        put_resp = s3.put_object(Bucket=bucket, Key=req.key, Body=body, ContentType=ctype)
+        new_ver = put_resp.get("VersionId", "")
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+        metrics_store.record_event(
+            category="versioning",
+            label=f"Rolled back {req.key} v{req.version_id} → v{new_ver} ({dur_ms} ms)",
+            tenant=tenant_key,
+            duration_ms=dur_ms,
+            status="success",
+        )
+        return {
+            "status": "restored",
+            "bucket": bucket,
+            "key": req.key,
+            "source_version_id": req.version_id,
+            "new_version_id": new_ver,
+            "size": len(body),
+            "duration_ms": dur_ms,
+        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

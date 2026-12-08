@@ -146,6 +146,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ keys, delete_all }),
     }),
+  restoreExplorerVersion: (bucket: string, key: string, version_id: string, tenant_key = 'tenant_a') =>
+    req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/restore-version?tenant_key=${tenant_key}`, {
+      method: 'POST',
+      body: JSON.stringify({ key, version_id }),
+    }),
 
   resetEnv: (clear_tenant_a_metrics = false, delete_tenant_b_objects = true) =>
     req<any>('/reset', {
