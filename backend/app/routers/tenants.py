@@ -763,44 +763,53 @@ def teardown_tenant(req: TeardownTenantRequest):
                     _live_log_update("teardown", idx_s3, msg, "warning")
                     steps.append({"step": "purge_buckets", "status": "warning", "message": msg})
 
-        # 2. Delete S3 object service via redcli (if one exists)
+        # 2. Delete S3 object service via redcli (--force required for non-interactive mode)
         svc_name = f"{tname}obj"
-        cmd_svc = f"redcli --server https://{mgmt_server} service delete {svc_name} -t {tname}"
-        idx_svc = _live_log_push("teardown", "delete_service", cmd_svc, f"[Step 2/5] Removing S3 service '{svc_name}' (if present)...", "running")
+        cmd_svc = f"redcli --server https://{mgmt_server} service delete {svc_name} -t {tname} --force"
+        idx_svc = _live_log_push("teardown", "delete_service", cmd_svc, f"[Step 2/5] Removing S3 service '{svc_name}' (--force)...", "running")
         try:
             rc, out, err = ssh_exec(
-                f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli service delete {svc_name} -t {tname} -y || redcli service delete {svc_name} -t {tname}"
+                f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli service delete {svc_name} -t {tname} --force"
             )
             combined = (out + " " + err).strip()
             svc_msg = combined.splitlines()[-1] if combined else f"Checked/removed service '{svc_name}'"
-            _live_log_update("teardown", idx_svc, svc_msg[:180], "success")
+            _live_log_update("teardown", idx_svc, svc_msg[:180], "success" if rc == 0 or "not found" in combined.lower() else "warning")
             steps.append({"step": "delete_service", "status": "success", "message": svc_msg[:180]})
+            time.sleep(1.5)
         except Exception as sexc:
             _live_log_update("teardown", idx_svc, f"Service step skipped: {str(sexc)[:120]}", "warning")
 
-        # 3. Discover & delete subtenants
+        # 3. Discover & delete subtenants (retry once after service removal)
         cmd_sub = f"curl -sk -X DELETE https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants/*"
         idx_sub = _live_log_push("teardown", "delete_subtenants", cmd_sub, f"[Step 3/5] Deleting subtenants under '{tname}'...", "running")
         sr = mgmt_request("GET", f"/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants")
         deleted_subs: List[str] = []
+        sub_errors: List[str] = []
         if sr.status_code == 200:
             sraw = sr.json().get("data", [])
             subs = [s.get("name", s) if isinstance(s, dict) else str(s) for s in (sraw if isinstance(sraw, list) else sraw.keys())]
             for sub in subs:
                 ds = mgmt_request("DELETE", f"/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants/{sub}")
+                if ds.status_code not in (200, 204):
+                    time.sleep(1.5)
+                    ds = mgmt_request("DELETE", f"/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants/{sub}")
                 if ds.status_code in (200, 204):
                     deleted_subs.append(sub)
+                else:
+                    sub_errors.append(f"{sub} ({ds.status_code})")
         sub_msg = f"Deleted subtenant(s): {', '.join(deleted_subs) or 'none'}"
-        _live_log_update("teardown", idx_sub, sub_msg, "success")
-        steps.append({"step": "delete_subtenants", "status": "success", "message": sub_msg})
+        if sub_errors:
+            sub_msg += f" · Failed: {', '.join(sub_errors)}"
+        _live_log_update("teardown", idx_sub, sub_msg, "warning" if sub_errors else "success")
+        steps.append({"step": "delete_subtenants", "status": "warning" if sub_errors else "success", "message": sub_msg})
 
-        # 4. Delete tenant admin user via redcli (if provided)
+        # 4. Delete tenant admin user via redcli (--force required)
         if req.admin_user:
-            cmd_usr = f"redcli --server https://{mgmt_server} user delete {req.admin_user} -t {tname}"
+            cmd_usr = f"redcli --server https://{mgmt_server} user delete {req.admin_user} -t {tname} --force"
             idx_usr = _live_log_push("teardown", "delete_user", cmd_usr, f"[Step 4/5] Deleting user '{req.admin_user}'...", "running")
             try:
                 rc, out, err = ssh_exec(
-                    f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli user delete {req.admin_user} -t {tname} -y || redcli user delete {req.admin_user} -t {tname}"
+                    f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli user delete {req.admin_user} -t {tname} --force"
                 )
                 combined = (out + " " + err).strip()
                 usr_msg = combined.splitlines()[-1] if combined else f"Removed user '{req.admin_user}'"

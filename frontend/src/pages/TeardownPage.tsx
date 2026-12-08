@@ -27,12 +27,13 @@ export default function TeardownPage() {
     try {
       const tree = await api.getClusterTree();
       setClusterTree(tree);
-      const removable = (tree?.tenants || []).filter(
+      const allTenants = tree?.tenants || [];
+      const firstRemovable = allTenants.find(
         (t: any) => !PROTECTED_TENANTS.has(String(t.name || '').toLowerCase())
       );
-      if (removable.length > 0) {
-        if (!selectedTenant || !removable.some((t: any) => t.name === selectedTenant)) {
-          setSelectedTenant(removable[0].name);
+      if (allTenants.length > 0) {
+        if (!selectedTenant || !allTenants.some((t: any) => t.name === selectedTenant)) {
+          setSelectedTenant(firstRemovable ? firstRemovable.name : allTenants[0].name);
           setConfirmText('');
         }
       } else {
@@ -50,11 +51,10 @@ export default function TeardownPage() {
     loadTree();
   }, []);
 
-  const removableTenants = (clusterTree?.tenants || []).filter(
-    (t: any) => !PROTECTED_TENANTS.has(String(t.name || '').toLowerCase())
-  );
-  const activeTenantObj = removableTenants.find((t: any) => t.name === selectedTenant);
-  const isConfirmed = Boolean(selectedTenant && confirmText.trim() === selectedTenant);
+  const allTenants = clusterTree?.tenants || [];
+  const activeTenantObj = allTenants.find((t: any) => t.name === selectedTenant);
+  const isProtected = PROTECTED_TENANTS.has(String(selectedTenant || '').toLowerCase());
+  const isConfirmed = Boolean(selectedTenant && !isProtected && confirmText.trim() === selectedTenant);
 
   const handleTeardown = async () => {
     if (!isConfirmed || !selectedTenant) return;
@@ -148,13 +148,14 @@ export default function TeardownPage() {
 
       {/* Step 1: Select Tenant */}
       <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">
-        <h2 className="text-base font-semibold text-slate-900">1. Select Tenant</h2>
-        {removableTenants.length === 0 ? (
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-slate-900">1. Select Tenant</h2>
+          <span className="text-xs text-slate-500">{allTenants.length} tenant(s) on cluster</span>
+        </div>
+        {allTenants.length === 0 ? (
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-sm text-slate-600">
             <ShieldAlert className="h-4 w-4 text-blue-600" />
-            <span>
-              No removable tenants found on the cluster right now (protected base tenant <span className="font-mono font-semibold">red</span> is hidden for safety).
-            </span>
+            <span>No tenants returned from Infinia management API yet.</span>
           </div>
         ) : (
           <select
@@ -167,11 +168,14 @@ export default function TeardownPage() {
             }}
             className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
           >
-            {removableTenants.map((t: any) => (
-              <option key={t.name} value={t.name}>
-                {t.name}
-              </option>
-            ))}
+            {allTenants.map((t: any) => {
+              const prot = PROTECTED_TENANTS.has(String(t.name || '').toLowerCase());
+              return (
+                <option key={t.name} value={t.name}>
+                  {t.name}{prot ? ' (Protected — Baseline Tenant A)' : ''}
+                </option>
+              );
+            })}
           </select>
         )}
       </div>
@@ -210,7 +214,15 @@ export default function TeardownPage() {
       )}
 
       {/* Step 3: Confirmation Box */}
-      {activeTenantObj && (
+      {activeTenantObj && isProtected && (
+        <div className="flex items-center gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-900">
+          <ShieldAlert className="h-5 w-5 shrink-0 text-blue-600" />
+          <span>
+            <strong>Protected Baseline Tenant:</strong> <span className="font-mono font-semibold">{selectedTenant}</span> hosts Tenant A and shared demo buckets, so teardown is disabled for safety. Select <span className="font-mono font-semibold">liveops-tenant-b</span> or any bulk test tenant to execute teardown.
+          </span>
+        </div>
+      )}
+      {activeTenantObj && !isProtected && (
         <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-5 space-y-4">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600 mt-0.5" />
