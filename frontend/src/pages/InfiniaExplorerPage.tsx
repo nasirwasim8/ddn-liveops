@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Database, Folder, HardDrive, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Database, Folder, HardDrive, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { api } from '../api/client';
 
 function formatBytes(bytes: number): string {
@@ -17,6 +17,7 @@ export default function InfiniaExplorerPage() {
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [showVersions, setShowVersions] = useState(false);
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set());
   const [tenantName, setTenantName] = useState('');
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -60,6 +61,12 @@ export default function InfiniaExplorerPage() {
     try {
       const res = await api.getExplorerObjects(bucket, tk, prefix, versions);
       setObjectsData(res);
+      if (versions && res.objects?.length) {
+        // Auto-expand the newest file so the nested versions are immediately visible
+        setExpandedKeys(new Set([res.objects[0].key]));
+      } else {
+        setExpandedKeys(new Set());
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -94,6 +101,30 @@ export default function InfiniaExplorerPage() {
       return next;
     });
   };
+
+  const toggleExpand = (key: string) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  // Group objects by key when showing all versions so each file renders as a collapsible parent row
+  const groupedVersions = React.useMemo(() => {
+    if (!showVersions) return [];
+    const map = new Map<string, any[]>();
+    for (const obj of allObjects) {
+      if (!map.has(obj.key)) map.set(obj.key, []);
+      map.get(obj.key)!.push(obj);
+    }
+    return Array.from(map.entries()).map(([key, versions]) => ({
+      key,
+      versions,
+      latest: versions.find((v) => v.is_latest) || versions[0],
+    }));
+  }, [allObjects, showVersions]);
 
   const handleDeleteObj = async (key: string) => {
     if (!selectedBucket) return;
@@ -327,62 +358,147 @@ export default function InfiniaExplorerPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {allObjects.map((obj: any, rowIdx: number) => {
-                    const isKvTensor =
-                      obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
-                    const checked = selectedKeys.has(obj.key);
-                    return (
-                      <tr key={`${obj.key}-${obj.version_id || rowIdx}`} className={checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}>
-                        {canDelete && (
-                          <td className="py-2.5 pr-3">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleRow(obj.key)}
-                              className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
-                            />
-                          </td>
-                        )}
-                        <td className="py-2.5 pr-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isKvTensor && (
-                              <span className="shrink-0 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
-                                KV BFLOAT16
-                              </span>
-                            )}
-                            {obj.version_id && (
-                              <span className="shrink-0 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
-                                v{obj.version_id}
-                              </span>
-                            )}
-                            {obj.is_latest && (
-                              <span className="shrink-0 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                                LATEST
-                              </span>
-                            )}
-                            <span className="font-mono text-xs text-slate-800 break-all">{obj.key}</span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 pr-4 whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
-                          {formatBytes(obj.size)}
-                        </td>
-                        <td className="py-2.5 pr-4 whitespace-nowrap text-xs text-slate-500">
-                          {obj.last_modified ? new Date(obj.last_modified).toLocaleString() : '—'}
-                        </td>
-                        <td className="py-2.5 text-right">
-                          {canDelete && (
-                            <button
-                              onClick={() => handleDeleteObj(obj.key)}
-                              title="Delete object"
-                              className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                  {showVersions
+                    ? groupedVersions.map((group) => {
+                        const expanded = expandedKeys.has(group.key);
+                        const checked = selectedKeys.has(group.key);
+                        return (
+                          <React.Fragment key={group.key}>
+                            {/* Parent File Row */}
+                            <tr
+                              onClick={() => toggleExpand(group.key)}
+                              className={`cursor-pointer ${checked ? 'bg-blue-50/40' : 'hover:bg-slate-50'}`}
                             >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
+                              {canDelete && (
+                                <td className="py-2.5 pr-3" onClick={(e) => e.stopPropagation()}>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleRow(group.key)}
+                                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                  />
+                                </td>
+                              )}
+                              <td className="py-2.5 pr-4">
+                                <div className="flex items-center gap-2">
+                                  {expanded ? (
+                                    <ChevronDown className="h-4 w-4 shrink-0 text-blue-600" />
+                                  ) : (
+                                    <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
+                                  )}
+                                  <span className="font-mono text-xs font-semibold text-slate-900 break-all">
+                                    {group.key}
+                                  </span>
+                                  <span className="shrink-0 rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                    {group.versions.length} versions
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-2.5 pr-4 whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
+                                {formatBytes(group.latest?.size || 0)}
+                              </td>
+                              <td className="py-2.5 pr-4 whitespace-nowrap text-xs text-slate-500">
+                                {group.latest?.last_modified
+                                  ? new Date(group.latest.last_modified).toLocaleString()
+                                  : '—'}
+                              </td>
+                              <td className="py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
+                                {canDelete && (
+                                  <button
+                                    onClick={() => handleDeleteObj(group.key)}
+                                    title="Delete object"
+                                    className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                  >
+                                    <Trash2 className="h-4 w-4" />
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+
+                            {/* Nested Child Version Rows */}
+                            {expanded &&
+                              group.versions.map((ver: any, idx: number) => (
+                                <tr key={`${group.key}-v${ver.version_id || idx}`} className="bg-slate-50/70">
+                                  {canDelete && <td className="py-2 pr-3" />}
+                                  <td className="py-2 pr-4 pl-8">
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-slate-300 font-mono text-xs">└─</span>
+                                      <span className="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                                        v{ver.version_id}
+                                      </span>
+                                      {ver.is_latest && (
+                                        <span className="rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                                          LATEST
+                                        </span>
+                                      )}
+                                      <span className="font-mono text-[11px] text-slate-500">
+                                        ETag: {(ver.etag || '').slice(0, 12)}…
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 pr-4 whitespace-nowrap font-mono text-xs text-slate-600">
+                                    {formatBytes(ver.size)}
+                                  </td>
+                                  <td className="py-2 pr-4 whitespace-nowrap text-xs text-slate-500">
+                                    {ver.last_modified ? new Date(ver.last_modified).toLocaleString() : '—'}
+                                  </td>
+                                  <td className="py-2 text-right text-[11px] font-mono text-slate-400">
+                                    {ver.is_latest ? 'Active' : 'Historical'}
+                                  </td>
+                                </tr>
+                              ))}
+                          </React.Fragment>
+                        );
+                      })
+                    : allObjects.map((obj: any, rowIdx: number) => {
+                        const isKvTensor =
+                          obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
+                        const checked = selectedKeys.has(obj.key);
+                        return (
+                          <tr
+                            key={`${obj.key}-${obj.version_id || rowIdx}`}
+                            className={checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}
+                          >
+                            {canDelete && (
+                              <td className="py-2.5 pr-3">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => toggleRow(obj.key)}
+                                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                />
+                              </td>
+                            )}
+                            <td className="py-2.5 pr-4">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {isKvTensor && (
+                                  <span className="shrink-0 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                                    KV BFLOAT16
+                                  </span>
+                                )}
+                                <span className="font-mono text-xs text-slate-800 break-all">{obj.key}</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 pr-4 whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
+                              {formatBytes(obj.size)}
+                            </td>
+                            <td className="py-2.5 pr-4 whitespace-nowrap text-xs text-slate-500">
+                              {obj.last_modified ? new Date(obj.last_modified).toLocaleString() : '—'}
+                            </td>
+                            <td className="py-2.5 text-right">
+                              {canDelete && (
+                                <button
+                                  onClick={() => handleDeleteObj(obj.key)}
+                                  title="Delete object"
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                 </tbody>
               </table>
             </div>
