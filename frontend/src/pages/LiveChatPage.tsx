@@ -104,6 +104,12 @@ interface ChatMessage {
   total_ms?: number;
   tokens_per_sec?: number;
   tokens_generated?: number;
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  prefill_tokens_saved?: number;
+  prefill_tokens_computed?: number;
+  prefill_saved_pct?: number;
   cache_status?: 'kv_miss_prefill' | 'kv_hit_reuse';
   speedup_vs_cold?: number | null;
   background_load_running?: boolean;
@@ -236,6 +242,9 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     const baselineTtft =
       opts?.compareAgainstTtftMs !== undefined ? opts.compareAgainstTtftMs : isReuseExpected ? coldTtftMs : null;
 
+    const prevAssistant = [...messages].reverse().find((m) => m.role === 'assistant');
+    const prevPromptTokens = prevAssistant?.prompt_tokens ?? null;
+
     try {
       const res = await api.sendLiveChat({
         messages: nextApiMessages,
@@ -243,6 +252,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         max_tokens: 200,
         is_repeat_or_followup: isReuseExpected,
         cold_ttft_ms: baselineTtft,
+        previous_prompt_tokens: isReuseExpected ? prevPromptTokens : null,
         scenario_title: scenario.title,
       });
 
@@ -264,6 +274,12 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         total_ms: res.total_ms,
         tokens_per_sec: res.tokens_per_sec,
         tokens_generated: res.tokens_generated,
+        prompt_tokens: res.prompt_tokens,
+        completion_tokens: res.completion_tokens,
+        total_tokens: res.total_tokens,
+        prefill_tokens_saved: res.prefill_tokens_saved,
+        prefill_tokens_computed: res.prefill_tokens_computed,
+        prefill_saved_pct: res.prefill_saved_pct,
         cache_status: res.cache_status,
         speedup_vs_cold: res.speedup_vs_cold,
         background_load_running: res.background_load_running,
@@ -280,7 +296,13 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const vllmRunning = workloadState?.vllm?.tenant_a?.status === 'running';
   const tenantARunning = Boolean(workloadState?.workers?.tenant_a?.running);
   const hasStarted = messages.length > 0;
-  const lastAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant');
+  const assistantMsgs = messages.filter((m) => m.role === 'assistant');
+  const lastAssistantMsg = assistantMsgs[assistantMsgs.length - 1];
+  const sessionTotalTokens = assistantMsgs.reduce((acc, m) => acc + (m.total_tokens || 0), 0);
+  const sessionPromptTokens = assistantMsgs.reduce((acc, m) => acc + (m.prompt_tokens || 0), 0);
+  const sessionPrefillSaved = assistantMsgs.reduce((acc, m) => acc + (m.prefill_tokens_saved || 0), 0);
+  const sessionSavedPct =
+    sessionPromptTokens > 0 ? Math.round((sessionPrefillSaved / sessionPromptTokens) * 100) : 0;
 
   return (
     <div className="space-y-5">
@@ -426,6 +448,26 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
       {/* Live Chat Window */}
       <div className="rounded-xl border border-slate-200/80 bg-white shadow-2xs flex flex-col overflow-hidden">
+        {sessionTotalTokens > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-blue-50/60 px-4 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-semibold text-slate-700">
+                Session Tokens Processed:{' '}
+                <strong className="font-mono text-slate-900">{sessionTotalTokens.toLocaleString()} tok</strong>
+              </span>
+              <span className="text-slate-300">|</span>
+              <span className="font-semibold text-emerald-700">
+                Prefill Tokens Skipped via Infinia KV:{' '}
+                <strong className="font-mono text-emerald-800">
+                  {sessionPrefillSaved.toLocaleString()} / {sessionPromptTokens.toLocaleString()} tok ({sessionSavedPct}% saved)
+                </strong>
+              </span>
+            </div>
+            <span className="text-[11px] text-slate-500">
+              {assistantMsgs.length} {assistantMsgs.length === 1 ? 'reply' : 'replies'}
+            </span>
+          </div>
+        )}
         <div className="min-h-[340px] max-h-[480px] overflow-y-auto p-5 space-y-4 bg-slate-50/40">
           {messages.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center space-y-2">
@@ -478,6 +520,20 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       {m.speedup_vs_cold && m.speedup_vs_cold > 1.05 && (
                         <span className="rounded-md bg-emerald-100 px-2 py-0.5 font-mono font-bold text-emerald-800">
                           {m.speedup_vs_cold}× faster TTFT
+                        </span>
+                      )}
+
+                      {(m.total_tokens || 0) > 0 && (
+                        <span
+                          className={`rounded-md px-2 py-0.5 font-mono font-semibold ${
+                            (m.prefill_tokens_saved || 0) > 0
+                              ? 'bg-blue-50 border border-blue-200 text-blue-800'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {(m.prefill_tokens_saved || 0) > 0
+                            ? `${m.prefill_tokens_saved} / ${m.prompt_tokens} prompt tok skipped (${m.prefill_saved_pct}% saved) · ${m.total_tokens} total tok`
+                            : `${m.prompt_tokens} prompt tok computed · ${m.completion_tokens} out · ${m.total_tokens} total tok`}
                         </span>
                       )}
 

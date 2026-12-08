@@ -123,6 +123,7 @@ export const api = {
     max_tokens?: number;
     is_repeat_or_followup?: boolean;
     cold_ttft_ms?: number | null;
+    previous_prompt_tokens?: number | null;
     scenario_title?: string;
   }) => req<any>('/workloads/chat', { method: 'POST', body: JSON.stringify(payload) }),
 

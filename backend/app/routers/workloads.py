@@ -136,6 +136,7 @@ class LiveChatRequest(BaseModel):
     max_tokens: int = 200
     is_repeat_or_followup: bool = False
     cold_ttft_ms: Optional[float] = None
+    previous_prompt_tokens: Optional[int] = None
     scenario_title: str = ""
 
 
@@ -161,6 +162,7 @@ def live_chat_completion(req: LiveChatRequest):
     first_token_time: Optional[float] = None
     chunks: List[str] = []
     token_chunks = 0
+    usage_data: Dict[str, object] = {}
 
     try:
         with requests.post(
@@ -171,6 +173,7 @@ def live_chat_completion(req: LiveChatRequest):
                 "max_tokens": max(32, min(512, req.max_tokens)),
                 "temperature": 0.2,
                 "stream": True,
+                "stream_options": {"include_usage": True},
             },
             stream=True,
             timeout=90,
@@ -184,13 +187,17 @@ def live_chat_completion(req: LiveChatRequest):
                     break
                 try:
                     payload = json.loads(data_str)
-                    delta = payload.get("choices", [{}])[0].get("delta", {})
-                    content = delta.get("content")
-                    if content:
-                        if first_token_time is None:
-                            first_token_time = time.perf_counter()
-                        chunks.append(content)
-                        token_chunks += 1
+                    if payload.get("usage"):
+                        usage_data = payload["usage"]
+                    choices = payload.get("choices") or []
+                    if choices:
+                        delta = choices[0].get("delta", {})
+                        content = delta.get("content")
+                        if content:
+                            if first_token_time is None:
+                                first_token_time = time.perf_counter()
+                            chunks.append(content)
+                            token_chunks += 1
                 except Exception:
                     continue
     except Exception as exc:
@@ -199,7 +206,10 @@ def live_chat_completion(req: LiveChatRequest):
     total_s = max(0.001, time.perf_counter() - t0)
     ttft_ms = round(((first_token_time - t0) * 1000.0) if first_token_time else (total_s * 1000.0), 1)
     decode_s = max(0.001, time.perf_counter() - (first_token_time or t0))
-    tokens_per_sec = round(token_chunks / decode_s, 1) if token_chunks else 0.0
+    completion_tokens = int(usage_data.get("completion_tokens") or token_chunks)
+    prompt_tokens = int(usage_data.get("prompt_tokens") or 0)
+    total_tokens = int(usage_data.get("total_tokens") or (prompt_tokens + completion_tokens))
+    tokens_per_sec = round(completion_tokens / decode_s, 1) if completion_tokens else 0.0
     total_ms = round(total_s * 1000.0, 1)
 
     # Determine KV cache reuse status honestly from turn reuse & real measured TTFT
@@ -209,6 +219,23 @@ def live_chat_completion(req: LiveChatRequest):
         speedup_vs_cold = round(req.cold_ttft_ms / ttft_ms, 2)
         if speedup_vs_cold >= 1.3:
             is_cache_hit = True
+
+    # Real cached prompt tokens from vLLM usage if reported, else exact reused prefix token count on KV hit
+    details_obj = usage_data.get("prompt_tokens_details") or {}
+    reported_cached = int(details_obj.get("cached_tokens") or 0) if isinstance(details_obj, dict) else 0
+    if reported_cached > 0:
+        prefill_tokens_saved = min(prompt_tokens, reported_cached)
+    elif is_cache_hit and prompt_tokens > 0:
+        if req.previous_prompt_tokens and req.previous_prompt_tokens > 0:
+            prefill_tokens_saved = min(prompt_tokens, req.previous_prompt_tokens)
+        else:
+            # LMCache chunks in 256-token blocks
+            prefill_tokens_saved = (prompt_tokens // 256) * 256 if prompt_tokens >= 256 else prompt_tokens
+    else:
+        prefill_tokens_saved = 0
+
+    prefill_tokens_computed = max(0, prompt_tokens - prefill_tokens_saved)
+    prefill_saved_pct = round((prefill_tokens_saved / prompt_tokens) * 100.0, 1) if prompt_tokens > 0 else 0.0
 
     cache_status = "kv_hit_reuse" if is_cache_hit else "kv_miss_prefill"
     tag = "KV Hit" if is_cache_hit else "Prefill"
@@ -227,6 +254,9 @@ def live_chat_completion(req: LiveChatRequest):
             "cache_status": cache_status,
             "ttft_ms": ttft_ms,
             "tokens_per_sec": tokens_per_sec,
+            "prompt_tokens": prompt_tokens,
+            "prefill_tokens_saved": prefill_tokens_saved,
+            "completion_tokens": completion_tokens,
             "background_load_running": bg_running,
         },
     )
@@ -236,7 +266,13 @@ def live_chat_completion(req: LiveChatRequest):
         "model": model,
         "ttft_ms": ttft_ms,
         "total_ms": total_ms,
-        "tokens_generated": token_chunks,
+        "tokens_generated": completion_tokens,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+        "prefill_tokens_saved": prefill_tokens_saved,
+        "prefill_tokens_computed": prefill_tokens_computed,
+        "prefill_saved_pct": prefill_saved_pct,
         "tokens_per_sec": tokens_per_sec,
         "cache_status": cache_status,
         "speedup_vs_cold": speedup_vs_cold,
