@@ -110,10 +110,16 @@ export default function WorkloadsPage() {
   const gpu = data?.gpu;
   const vllmA = data?.vllm?.tenant_a;
   const terminal = data?.terminal;
+  const catalog: any[] = data?.models || [];
+  const selectedModelObj = catalog.find((m) => m.path === selectedModelPath);
+  const displayModel =
+    vllmA?.status === 'running' || vllmA?.status === 'starting'
+      ? vllmA?.model || selectedModelObj?.served_name || 'meta-llama/Llama-3.1-8B-Instruct'
+      : selectedModelObj?.served_name || vllmA?.model || 'meta-llama/Llama-3.1-8B-Instruct';
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
+      <div className="space-y-4">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
             <Cpu className="h-5 w-5" />
@@ -133,28 +139,46 @@ export default function WorkloadsPage() {
           </div>
         </div>
 
-        <div className="rounded-r-xl border border-blue-100 border-l-4 border-l-blue-600 bg-blue-50/70 px-4 py-3 text-sm text-slate-700 space-y-1.5">
-          <div>
-            <strong className="font-semibold text-blue-700">Real Inference on Infinia:</strong>{' '}
-            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">vLLM</span>{' '}
-            serves{' '}
-            <span className="font-mono text-xs font-semibold text-blue-800 bg-white border border-blue-200 rounded px-1.5 py-0.5">
-              {vllmA?.model || 'meta-llama/Llama-3.1-8B-Instruct'}
-            </span>{' '}
-            (or <span className="font-mono text-xs">Llama-3.2-3B-Instruct</span>), and{' '}
-            <span className="font-mono text-xs font-semibold text-slate-900 bg-white border border-blue-200 rounded px-1.5 py-0.5">LMCache</span>{' '}
-            reads/writes KV-cache blocks to DDN Infinia S3 per tenant.
+        {/* 3-Column Environment & Active Model Strip (updates dynamically with Model Selector) */}
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className="rounded-xl border border-blue-100 border-l-4 border-l-blue-600 bg-white p-3.5 shadow-2xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-700">
+              Inference Engine (vLLM + LMCache)
+            </div>
+            <div className="mt-1 font-mono text-sm font-bold text-slate-900 truncate" title={displayModel}>
+              {displayModel}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              {vllmA?.status === 'running'
+                ? 'Active on :11010 · BFLOAT16 KV offload'
+                : 'Selected model · Ready to start on :11010'}
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              <strong className="text-blue-700">Lab Host:</strong>{' '}
+
+          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Lab Host GPU
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900 truncate">
+              {gpu?.available ? gpu.name : 'Local Lab Workstation'}
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
               {gpu?.available
-                ? `${gpu.name} (${Math.round(gpu.memory_total_mib / 1024)} GB VRAM)`
-                : 'Local Lab Workstation'}
-            </span>
-            <span className="rounded-md bg-white border border-blue-100 px-2 py-0.5 font-medium text-slate-700">
-              <strong className="text-blue-700">Storage:</strong> Single-Node DDN Infinia 2.5 (S3)
-            </span>
+                ? `${Math.round(gpu.memory_total_mib / 1024)} GB VRAM · ${gpu.memory_free_mib.toLocaleString()} MiB free`
+                : 'GPU telemetry unavailable'}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200/80 bg-white p-3.5 shadow-2xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              Storage Backend
+            </div>
+            <div className="mt-1 text-sm font-bold text-slate-900">
+              Single-Node DDN Infinia 2.5
+            </div>
+            <div className="mt-0.5 text-xs text-slate-500">
+              Per-tenant S3 buckets for KV-cache &amp; versioning
+            </div>
           </div>
         </div>
       </div>
