@@ -76,6 +76,7 @@ def list_explorer_objects(
     tenant_key: str = Query("tenant_a"),
     prefix: str = Query(""),
     max_keys: int = Query(1000, ge=1, le=1000),
+    show_versions: bool = Query(False),
 ):
     if _is_protected_bucket(bucket):
         raise HTTPException(status_code=403, detail=f"Isolation guardrail: bucket '{bucket}' belongs to another demo.")
@@ -106,25 +107,42 @@ def list_explorer_objects(
         kwargs = {"Bucket": bucket, "MaxKeys": max_keys}
         if prefix:
             kwargs["Prefix"] = prefix
-        resp = s3.list_objects_v2(**kwargs)
         objs = []
         total_bytes = 0
-        for item in resp.get("Contents", []):
-            sz = int(item.get("Size", 0))
-            total_bytes += sz
-            objs.append(
-                {
-                    "key": item["Key"],
-                    "size": sz,
-                    "etag": (item.get("ETag") or "").strip('"'),
-                    "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
-                }
-            )
+        if show_versions:
+            resp = s3.list_object_versions(**kwargs)
+            for item in resp.get("Versions", []):
+                sz = int(item.get("Size", 0))
+                total_bytes += sz
+                objs.append(
+                    {
+                        "key": item["Key"],
+                        "version_id": item.get("VersionId", ""),
+                        "is_latest": bool(item.get("IsLatest", False)),
+                        "size": sz,
+                        "etag": (item.get("ETag") or "").strip('"'),
+                        "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
+                    }
+                )
+        else:
+            resp = s3.list_objects_v2(**kwargs)
+            for item in resp.get("Contents", []):
+                sz = int(item.get("Size", 0))
+                total_bytes += sz
+                objs.append(
+                    {
+                        "key": item["Key"],
+                        "size": sz,
+                        "etag": (item.get("ETag") or "").strip('"'),
+                        "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
+                    }
+                )
         # Most recent first
-        objs.sort(key=lambda x: x["last_modified"], reverse=True)
+        objs.sort(key=lambda x: (x["last_modified"], x.get("version_id", "")), reverse=True)
         return {
             "mode": "live",
             "bucket": bucket,
+            "show_versions": show_versions,
             "count": len(objs),
             "total_bytes": total_bytes,
             "objects": objs,

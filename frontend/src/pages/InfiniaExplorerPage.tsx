@@ -16,6 +16,7 @@ export default function InfiniaExplorerPage() {
   const [objectsData, setObjectsData] = useState<any>(null);
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
+  const [showVersions, setShowVersions] = useState(false);
   const [tenantName, setTenantName] = useState('');
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -46,13 +47,18 @@ export default function InfiniaExplorerPage() {
     }
   };
 
-  const loadObjects = async (bucket: string, tk: 'tenant_a' | 'tenant_b' = tenantKey, prefix = '') => {
+  const loadObjects = async (
+    bucket: string,
+    tk: 'tenant_a' | 'tenant_b' = tenantKey,
+    prefix = '',
+    versions = showVersions
+  ) => {
     if (!bucket) return;
     setLoading(true);
     setError('');
     setSelectedKeys(new Set());
     try {
-      const res = await api.getExplorerObjects(bucket, tk, prefix);
+      const res = await api.getExplorerObjects(bucket, tk, prefix, versions);
       setObjectsData(res);
     } catch (e: any) {
       setError(e.message);
@@ -268,17 +274,18 @@ export default function InfiniaExplorerPage() {
               </div>
               <div className="flex items-center gap-1">
                 {[
-                  { label: 'All', q: '', serverPrefix: '' },
-                  { label: 'KV Blocks', q: 'bfloat16', serverPrefix: '' },
-                  { label: 'Checkpoints', q: 'checkpoints/', serverPrefix: 'checkpoints/' },
-                  { label: 'Versioning', q: 'versioning-test/', serverPrefix: 'versioning-test/' },
+                  { label: 'All', q: '', serverPrefix: '', versions: false },
+                  { label: 'KV Blocks', q: 'bfloat16', serverPrefix: '', versions: false },
+                  { label: 'Checkpoints', q: 'checkpoints/', serverPrefix: 'checkpoints/', versions: false },
+                  { label: 'Versioning (All Versions)', q: 'versioning-test/', serverPrefix: 'versioning-test/', versions: true },
                 ].map((f) => (
                   <button
                     key={f.label}
                     onClick={() => {
                       setSearchQuery(f.q);
+                      setShowVersions(f.versions);
                       setSelectedKeys(new Set());
-                      if (selectedBucket) loadObjects(selectedBucket, tenantKey, f.serverPrefix);
+                      if (selectedBucket) loadObjects(selectedBucket, tenantKey, f.serverPrefix, f.versions);
                     }}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
                       searchQuery === f.q
@@ -320,12 +327,12 @@ export default function InfiniaExplorerPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {allObjects.map((obj: any) => {
+                  {allObjects.map((obj: any, rowIdx: number) => {
                     const isKvTensor =
                       obj.key.toLowerCase().includes('bfloat16') || obj.key.toLowerCase().includes('instruct');
                     const checked = selectedKeys.has(obj.key);
                     return (
-                      <tr key={obj.key} className={checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}>
+                      <tr key={`${obj.key}-${obj.version_id || rowIdx}`} className={checked ? 'bg-blue-50/40' : 'hover:bg-slate-50/70'}>
                         {canDelete && (
                           <td className="py-2.5 pr-3">
                             <input
@@ -337,10 +344,20 @@ export default function InfiniaExplorerPage() {
                           </td>
                         )}
                         <td className="py-2.5 pr-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             {isKvTensor && (
                               <span className="shrink-0 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
                                 KV BFLOAT16
+                              </span>
+                            )}
+                            {obj.version_id && (
+                              <span className="shrink-0 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                                v{obj.version_id}
+                              </span>
+                            )}
+                            {obj.is_latest && (
+                              <span className="shrink-0 rounded bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                                LATEST
                               </span>
                             )}
                             <span className="font-mono text-xs text-slate-800 break-all">{obj.key}</span>

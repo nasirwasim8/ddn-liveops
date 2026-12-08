@@ -131,11 +131,11 @@ export const api = {
     req<any>('/checkpoints/real/step3-restart', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
 
   getExplorerBuckets: (tenant_key = 'tenant_a') => req<any>(`/explorer/buckets?tenant_key=${tenant_key}`),
-  getExplorerObjects: (bucket: string, tenant_key = 'tenant_a', prefix = '') =>
+  getExplorerObjects: (bucket: string, tenant_key = 'tenant_a', prefix = '', show_versions = false) =>
     req<any>(
       `/explorer/buckets/${encodeURIComponent(bucket)}/objects?tenant_key=${tenant_key}${
         prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''
-      }`
+      }${show_versions ? '&show_versions=true' : ''}`
     ),
   deleteExplorerObject: (bucket: string, key: string, tenant_key = 'tenant_a') =>
     req<any>(`/explorer/buckets/${encodeURIComponent(bucket)}/objects?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`, {
