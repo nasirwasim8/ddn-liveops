@@ -24,6 +24,7 @@ export default function WorkloadsPage() {
   const [modeB, setModeB] = useState('s3_soak');
   const [profileA, setProfileA] = useState('medium');
   const [profileB, setProfileB] = useState('small');
+  const [selectedModelPath, setSelectedModelPath] = useState('/home/nwasim/models/Llama-3.1-8B-Instruct');
   const [lmcacheDoc, setLmcacheDoc] = useState<any>(null);
   const [expandedInfo, setExpandedInfo] = useState<{ tenant_a: boolean; tenant_b: boolean }>({
     tenant_a: false,
@@ -77,7 +78,9 @@ export default function WorkloadsPage() {
     setBusy('launch_vllm');
     setError('');
     try {
-      await api.launchVllm('tenant_a', '/home/nwasim/models/Llama-3.1-8B-Instruct', 0.88);
+      const catalog: any[] = data?.models || [];
+      const chosen = catalog.find((m) => m.path === selectedModelPath);
+      await api.launchVllm('tenant_a', selectedModelPath, 0.88, chosen?.served_name);
       await load();
     } catch (e: any) {
       setError(e.message);
@@ -278,6 +281,25 @@ export default function WorkloadsPage() {
             <Power className="h-4 w-4" />
             {busy === 'pause_kv' ? 'Freeing GPU...' : '1. Pause KV Demo & Free GPU'}
           </button>
+
+          {/* Model Selector Dropdown */}
+          <select
+            value={selectedModelPath}
+            disabled={busy !== null || vllmA?.status === 'running' || vllmA?.status === 'starting'}
+            onChange={(e) => setSelectedModelPath(e.target.value)}
+            title="Select LLM model to launch on vLLM (:11010)"
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 shadow-2xs focus:border-blue-500 focus:outline-none disabled:opacity-50"
+          >
+            {(data?.models || [
+              { path: '/home/nwasim/models/Llama-3.1-8B-Instruct', label: 'Llama 3.1 8B Instruct (Meta · 16 GB)', installed: true },
+              { path: '/home/nwasim/models/Qwen3-8B', label: 'Qwen 3 8B (Alibaba · 2025 · 16 GB)', installed: false },
+              { path: '/home/nwasim/models/gemma-3-4b-it', label: 'Gemma 3 4B Instruct (Google · 2025 · 8 GB)', installed: false },
+            ]).map((m: any) => (
+              <option key={m.path} value={m.path} disabled={!m.installed}>
+                {m.label}{!m.installed ? ' (Downloading...)' : ''}
+              </option>
+            ))}
+          </select>
 
           <button
             disabled={busy !== null || guard?.kv_demo_active || vllmA?.status === 'running' || vllmA?.status === 'starting'}

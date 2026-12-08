@@ -294,6 +294,8 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   };
 
   const vllmRunning = workloadState?.vllm?.tenant_a?.status === 'running';
+  const activeModelName = workloadState?.vllm?.tenant_a?.model || 'meta-llama/Llama-3.1-8B-Instruct';
+  const shortModelName = activeModelName.includes('/') ? activeModelName.split('/').pop() : activeModelName;
   const tenantARunning = Boolean(workloadState?.workers?.tenant_a?.running);
   const hasStarted = messages.length > 0;
   const assistantMsgs = messages.filter((m) => m.role === 'assistant');
@@ -323,7 +325,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                 }`}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${vllmRunning ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                {vllmRunning ? 'Llama-3.1-8B (:11010) ONLINE' : 'vLLM (:11010) STOPPED'}
+                {vllmRunning ? `${shortModelName} (:11010) ONLINE` : 'vLLM (:11010) STOPPED'}
               </span>
               <span
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${

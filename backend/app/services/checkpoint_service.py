@@ -397,9 +397,13 @@ def real_step3_restart_and_restore(tenant_key: str = "tenant_a") -> Dict[str, An
     port = int(tcfg.get("vllm_port", 11010))
     model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
 
-    # 3a. Launch vLLM and time real GPU weight reload until /health == 200
+    # 3a. Launch vLLM with the active tenant model and time real GPU weight reload until /health == 200
     t_restart = time.perf_counter()
-    launch_liveops_vllm(tenant_key=tenant_key)
+    launch_liveops_vllm(
+        tenant_key=tenant_key,
+        model_path=tcfg.get("model_path", "/home/nwasim/models/Llama-3.1-8B-Instruct"),
+        served_name=model,
+    )
     deadline = time.time() + 150
     while time.time() < deadline:
         if get_vllm_status(tenant_key)["status"] == "running":

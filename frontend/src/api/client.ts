@@ -102,10 +102,15 @@ export const api = {
   getWorkloads: () => req<any>('/workloads'),
   pauseKvDemo: () => req<any>('/workloads/gpu/pause-kv-demo', { method: 'POST' }),
   restoreKvDemo: () => req<any>('/workloads/gpu/restore-kv-demo', { method: 'POST' }),
-  launchVllm: (tenant_key = 'tenant_a', model_path = '/home/nwasim/models/Llama-3.1-8B-Instruct', gpu_mem = 0.88) =>
+  launchVllm: (
+    tenant_key = 'tenant_a',
+    model_path = '/home/nwasim/models/Llama-3.1-8B-Instruct',
+    gpu_mem = 0.88,
+    served_name?: string
+  ) =>
     req<any>(`/workloads/${tenant_key}/vllm/launch`, {
       method: 'POST',
-      body: JSON.stringify({ model_path, gpu_mem }),
+      body: JSON.stringify({ model_path, gpu_mem, served_name }),
     }),
   stopVllm: (tenant_key = 'tenant_a') => req<any>(`/workloads/${tenant_key}/vllm/stop`, { method: 'POST' }),
   startWorkload: (

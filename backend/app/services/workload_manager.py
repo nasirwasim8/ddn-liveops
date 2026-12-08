@@ -10,15 +10,48 @@ import time
 import urllib.request
 from collections import deque
 from pathlib import Path
-from typing import Any, Deque, Dict, Optional
+from typing import Any, Deque, Dict, List, Optional
 
 import yaml
 
-from app.core.config import DATA_DIR, ROOT_DIR, get_tenant_config, load_config
+from app.core.config import DATA_DIR, ROOT_DIR, get_tenant_config, load_config, update_tenant_config
 from app.core.metrics_store import metrics_store
 
 _CLI_LOG: Deque[str] = deque(maxlen=200)
 _MANAGED_PROCS: Dict[str, subprocess.Popen] = {}
+
+MODEL_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "llama-3.1-8b",
+        "label": "Llama 3.1 8B Instruct (Meta · 16 GB)",
+        "served_name": "meta-llama/Llama-3.1-8B-Instruct",
+        "path": "/home/nwasim/models/Llama-3.1-8B-Instruct",
+    },
+    {
+        "id": "qwen3-8b",
+        "label": "Qwen 3 8B (Alibaba · 2025 · 16 GB)",
+        "served_name": "Qwen/Qwen3-8B",
+        "path": "/home/nwasim/models/Qwen3-8B",
+    },
+    {
+        "id": "gemma-3-4b",
+        "label": "Gemma 3 4B Instruct (Google · 2025 · 8 GB)",
+        "served_name": "google/gemma-3-4b-it",
+        "path": "/home/nwasim/models/gemma-3-4b-it",
+    },
+]
+
+
+def get_available_models() -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for m in MODEL_CATALOG:
+        installed = (
+            os.path.isdir(m["path"]) and any(fn.endswith(".safetensors") for fn in os.listdir(m["path"]))
+            if os.path.isdir(m["path"])
+            else False
+        )
+        out.append({**m, "installed": installed})
+    return out
 
 
 def _append_cli(line: str) -> None:
@@ -183,6 +216,7 @@ def launch_liveops_vllm(
     tenant_key: str = "tenant_a",
     model_path: str = "/home/nwasim/models/Llama-3.1-8B-Instruct",
     gpu_mem: float = 0.88,
+    served_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Launch isolated Live Ops vLLM + LMCache for the tenant in the background with live log capture."""
     guard = check_kv_demo_guard()
@@ -197,12 +231,18 @@ def launch_liveops_vllm(
             "terminal": get_terminal_output(tenant_key),
         }
 
+    # Resolve served model name from catalog & persist active model on tenant config
+    if not served_name:
+        match = next((m for m in MODEL_CATALOG if m["path"] == model_path), None)
+        served_name = match["served_name"] if match else get_tenant_config(tenant_key).get("model", "meta-llama/Llama-3.1-8B-Instruct")
+
+    update_tenant_config(tenant_key, {"model": served_name, "model_path": model_path})
+
     # Ensure LMCache YAML exists
     generate_lmcache_yaml(tenant_key)
 
     tcfg = get_tenant_config(tenant_key)
     port = int(tcfg.get("vllm_port", 11010))
-    served_name = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
     script_path = ROOT_DIR / "scripts" / "start_vllm_tenant.sh"
     log_path = DATA_DIR / f"vllm_{tenant_key}.log"
 

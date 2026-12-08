@@ -19,6 +19,7 @@ from app.services.load_generator import load_manager
 from app.services.workload_manager import (
     check_kv_demo_guard,
     generate_lmcache_yaml,
+    get_available_models,
     get_gpu_status,
     get_terminal_output,
     get_vllm_status,
@@ -40,6 +41,7 @@ class StartWorkloadRequest(BaseModel):
 
 class LaunchVllmRequest(BaseModel):
     model_path: str = "/home/nwasim/models/Llama-3.1-8B-Instruct"
+    served_name: Optional[str] = None
     gpu_mem: float = 0.88
 
 
@@ -49,6 +51,7 @@ def get_workloads():
         "mode": load_config().get("mode", "dryrun"),
         "gpu": get_gpu_status(),
         "kv_demo_guard": check_kv_demo_guard(),
+        "models": get_available_models(),
         "workers": load_manager.status_all(),
         "vllm": {
             "tenant_a": get_vllm_status("tenant_a"),
@@ -79,7 +82,12 @@ def api_launch_vllm(tenant_key: str, req: LaunchVllmRequest):
     if tenant_key not in ("tenant_a", "tenant_b"):
         raise HTTPException(status_code=404, detail="Invalid tenant_key")
     try:
-        return launch_liveops_vllm(tenant_key=tenant_key, model_path=req.model_path, gpu_mem=req.gpu_mem)
+        return launch_liveops_vllm(
+            tenant_key=tenant_key,
+            model_path=req.model_path,
+            gpu_mem=req.gpu_mem,
+            served_name=req.served_name,
+        )
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except Exception as exc:
@@ -164,17 +172,21 @@ def live_chat_completion(req: LiveChatRequest):
     token_chunks = 0
     usage_data: Dict[str, object] = {}
 
+    chat_payload: Dict[str, object] = {
+        "model": model,
+        "messages": req.messages,
+        "max_tokens": max(32, min(512, req.max_tokens)),
+        "temperature": 0.2,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if "qwen3" in model.lower():
+        chat_payload["chat_template_kwargs"] = {"enable_thinking": False}
+
     try:
         with requests.post(
             url,
-            json={
-                "model": model,
-                "messages": req.messages,
-                "max_tokens": max(32, min(512, req.max_tokens)),
-                "temperature": 0.2,
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            },
+            json=chat_payload,
             stream=True,
             timeout=90,
         ) as resp:

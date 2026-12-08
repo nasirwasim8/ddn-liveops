@@ -412,15 +412,19 @@ class TenantWorkloadWorker:
         first_token_time: Optional[float] = None
         token_chunks = 0
 
+        vllm_payload: Dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 96,
+            "temperature": 0.2,
+            "stream": True,
+        }
+        if "qwen3" in model.lower():
+            vllm_payload["chat_template_kwargs"] = {"enable_thinking": False}
+
         with requests.post(
             url,
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": prompt}],
-                "max_tokens": 96,
-                "temperature": 0.2,
-                "stream": True,
-            },
+            json=vllm_payload,
             stream=True,
             timeout=60,
         ) as resp:
