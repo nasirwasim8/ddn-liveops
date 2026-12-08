@@ -111,13 +111,13 @@ export default function TeardownPage() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-600 text-white shadow-sm">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
             <Trash2 className="h-5 w-5" />
           </div>
           <div>
             <div className="flex items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight text-rose-700">Teardown Wizard</h1>
-              <span className="rounded-md border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900">Teardown Wizard</h1>
+              <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-700">
                 Safe Tenant Removal
               </span>
             </div>
@@ -165,7 +165,7 @@ export default function TeardownPage() {
               setConfirmText('');
               setError('');
             }}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono font-medium text-slate-900 focus:border-rose-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-mono font-medium text-slate-900 focus:border-blue-500 focus:outline-none"
           >
             {removableTenants.map((t: any) => (
               <option key={t.name} value={t.name}>
@@ -252,7 +252,7 @@ export default function TeardownPage() {
       <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-slate-200 shadow-xs">
         <div className="mb-2.5 flex items-center justify-between border-b border-slate-800 pb-2 text-xs">
           <div className="flex items-center gap-2 font-mono text-slate-300">
-            <Terminal className="h-4 w-4 text-rose-400" />
+            <Terminal className="h-4 w-4 text-blue-400" />
             <span>Runtime Live CLI Monitor (Teardown Wizard)</span>
           </div>
           {cliEntries.length > 0 && (
