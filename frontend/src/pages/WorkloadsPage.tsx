@@ -30,6 +30,7 @@ export default function WorkloadsPage() {
     tenant_b: false,
   });
   const [error, setError] = useState('');
+  const [slotError, setSlotError] = useState<{ tenant_a?: string; tenant_b?: string }>({});
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = async () => {
@@ -101,6 +102,7 @@ export default function WorkloadsPage() {
   const toggle = async (tenantKey: 'tenant_a' | 'tenant_b') => {
     setBusy(tenantKey);
     setError('');
+    setSlotError((prev) => ({ ...prev, [tenantKey]: '' }));
     try {
       const worker = data?.workers?.[tenantKey];
       if (worker?.running) {
@@ -117,6 +119,7 @@ export default function WorkloadsPage() {
       await load();
     } catch (e: any) {
       setError(e.message);
+      setSlotError((prev) => ({ ...prev, [tenantKey]: e.message }));
     } finally {
       setBusy(null);
     }
@@ -432,6 +435,16 @@ export default function WorkloadsPage() {
                   <FileCode2 className="h-4 w-4 text-blue-600" /> LMCache YAML
                 </button>
               </div>
+              {slot === 'tenant_b' && worker && worker.provisioned === false && (
+                <div className="mt-3 rounded-lg bg-amber-50 border border-amber-200 p-2.5 text-xs text-amber-900">
+                  <strong>Tenant B is not onboarded yet.</strong> Go to <strong>Live Tenant Onboarding</strong> first to provision <span className="font-mono">liveops-tenant-b</span> &amp; <span className="font-mono">liveops-kv-b</span>, then click Start.
+                </div>
+              )}
+              {slotError[slot] && (
+                <div className="mt-3 rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700">
+                  {slotError[slot]}
+                </div>
+              )}
               {worker?.last_error && (
                 <div className="mt-3 rounded-lg bg-rose-50 border border-rose-200 p-2.5 text-xs text-rose-700">
                   Last error: {worker.last_error}

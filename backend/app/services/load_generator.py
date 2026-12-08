@@ -185,6 +185,7 @@ class TenantWorkloadWorker:
             "tenant_name": tcfg.get("name"),
             "bucket": tcfg.get("bucket"),
             "vllm_port": tcfg.get("vllm_port"),
+            "provisioned": bool(tcfg.get("provisioned", self.tenant_key == "tenant_a")),
             "running": self.running,
             "workload_mode": self.workload_mode,
             "prompt_profile": self.prompt_profile,
