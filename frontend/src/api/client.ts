@@ -80,9 +80,11 @@ export const api = {
     req<any>('/events', { method: 'POST', body: JSON.stringify({ label, category, tenant }) }),
 
   getTenants: () => req<any>('/tenants'),
-  getTenantsLiveLog: (channel: 'single' | 'bulk' = 'single') =>
+  getTenantsLiveLog: (channel: 'single' | 'bulk' | 'teardown' = 'single') =>
     req<{ channel: string; running: boolean; entries: any[] }>(`/tenants/live-log?channel=${channel}`),
   getClusterTree: () => req<any>('/tenants/cluster-tree'),
+  teardownTenant: (tenant_name: string, admin_user?: string) =>
+    req<any>('/tenants/teardown', { method: 'POST', body: JSON.stringify({ tenant_name, admin_user }) }),
   bulkProvision: (format: 'csv' | 'yaml', content: string) =>
     req<any>('/tenants/bulk-provision', { method: 'POST', body: JSON.stringify({ format, content }) }),
   bulkCleanup: () => req<any>('/tenants/bulk-cleanup', { method: 'POST' }),

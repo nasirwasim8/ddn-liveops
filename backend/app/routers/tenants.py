@@ -29,8 +29,10 @@ from app.core.infinia_mgmt import (
     redcli_s3_access_add,
     redcli_service_create,
     redcli_user_add,
+    ssh_exec,
 )
 from app.core.metrics_store import metrics_store
+from app.services.load_generator import load_manager
 
 router = APIRouter()
 
@@ -38,6 +40,7 @@ _live_log_lock = threading.Lock()
 _live_logs: Dict[str, Dict[str, Any]] = {
     "single": {"running": False, "entries": []},
     "bulk": {"running": False, "entries": []},
+    "teardown": {"running": False, "entries": []},
 }
 
 
@@ -655,3 +658,189 @@ def bulk_cleanup_tenants():
         status="success",
     )
     return {"status": "cleaned", "deleted": deleted, "errors": errors}
+
+
+class TeardownTenantRequest(BaseModel):
+    tenant_name: str
+    admin_user: Optional[str] = None
+
+
+@router.post("/tenants/teardown")
+def teardown_tenant(req: TeardownTenantRequest):
+    """
+    Safely tear down a tenant and all of its resources (S3 buckets/objects, S3 service,
+    subtenants, admin user, and tenant) with live CLI log streaming.
+    Protected core tenants (e.g. 'red' / Tenant A) are strictly blocked.
+    """
+    tname = (req.tenant_name or "").strip()
+    if not tname:
+        raise HTTPException(status_code=400, detail="tenant_name is required.")
+
+    cfg = load_config()
+    t_a = get_tenant_config("tenant_a")
+    t_b = get_tenant_config("tenant_b")
+    protected = {"red", "default", "root", "system", "admin", "ddn", t_a["name"].lower()}
+    if tname.lower() in protected:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Safety guardrail: protected tenant '{tname}' cannot be torn down.",
+        )
+
+    t0 = time.perf_counter()
+    _live_log_reset("teardown")
+    steps: List[Dict[str, Any]] = []
+    mgmt_server = cfg.get("mgmt_server", "192.168.147.129")
+    mgmt_user = cfg.get("mgmt_user", "realm_admin")
+    mgmt_pass = cfg.get("mgmt_password", "")
+
+    if cfg.get("mode") == "dryrun":
+        for st_name, cmd, out in [
+            ("buckets", f"aws s3 rb s3://{t_b['bucket']} --force", f"Purged buckets for '{tname}' (dryrun)"),
+            ("subtenants", f"DELETE /redapi/v1/clusters/cluster-1/tenants/{tname}/subtenants/*", f"Deleted subtenants under '{tname}' (dryrun)"),
+            ("tenant", f"DELETE /redapi/v1/clusters/cluster-1/tenants/{tname}", f"Deleted tenant '{tname}' (dryrun)"),
+        ]:
+            idx = _live_log_push("teardown", st_name, cmd, out, "success")
+            steps.append({"step": st_name, "status": "success", "message": out})
+        if tname == t_b["name"]:
+            update_tenant_config("tenant_b", {"provisioned": False})
+        _live_log_finish("teardown")
+        return {"status": "deleted", "tenant": tname, "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1), "steps": steps}
+
+    try:
+        cluster = get_first_cluster()
+        if not cluster:
+            raise RuntimeError("Could not discover Infinia cluster via /redapi/v1/clusters")
+
+        # 1. If tearing down Tenant B, stop any active Job B worker and purge/delete its S3 buckets
+        if tname == t_b["name"]:
+            worker_b = load_manager.get("tenant_b")
+            if worker_b.running:
+                idx_w = _live_log_push("teardown", "stop_worker", "stop-worker --tenant tenant_b", "Stopping active Tenant B workload...", "running")
+                worker_b.stop()
+                _live_log_update("teardown", idx_w, "Stopped Tenant B background worker", "success")
+
+            if t_b.get("access_key") and t_b.get("secret_key"):
+                idx_s3 = _live_log_push(
+                    "teardown",
+                    "purge_buckets",
+                    f"aws s3 rb s3://{t_b['bucket']} --force --no-verify-ssl",
+                    f"[Step 1/5] Emptying & deleting S3 buckets for '{tname}'...",
+                    "running",
+                )
+                try:
+                    s3 = get_s3_client("tenant_b")
+                    b_list = [b["Name"] for b in s3.list_buckets().get("Buckets", [])]
+                    purged = []
+                    for bname in b_list:
+                        if not bname.startswith("liveops-"):
+                            continue
+                        while True:
+                            vresp = s3.list_object_versions(Bucket=bname, MaxKeys=1000)
+                            batch = []
+                            for it in vresp.get("Versions", []):
+                                entry = {"Key": it["Key"]}
+                                if it.get("VersionId"):
+                                    entry["VersionId"] = it["VersionId"]
+                                batch.append(entry)
+                            for dm in vresp.get("DeleteMarkers", []):
+                                entry = {"Key": dm["Key"]}
+                                if dm.get("VersionId"):
+                                    entry["VersionId"] = dm["VersionId"]
+                                batch.append(entry)
+                            if not batch:
+                                break
+                            for i in range(0, len(batch), 1000):
+                                s3.delete_objects(Bucket=bname, Delete={"Objects": batch[i : i + 1000]})
+                            if not vresp.get("IsTruncated"):
+                                break
+                        s3.delete_bucket(Bucket=bname)
+                        purged.append(bname)
+                    msg = f"Purged & deleted bucket(s): {', '.join(purged) or 'none'}"
+                    _live_log_update("teardown", idx_s3, msg, "success")
+                    steps.append({"step": "purge_buckets", "status": "success", "message": msg})
+                except Exception as bexc:
+                    msg = f"S3 bucket cleanup note: {str(bexc)[:140]}"
+                    _live_log_update("teardown", idx_s3, msg, "warning")
+                    steps.append({"step": "purge_buckets", "status": "warning", "message": msg})
+
+        # 2. Delete S3 object service via redcli (if one exists)
+        svc_name = f"{tname}obj"
+        cmd_svc = f"redcli --server https://{mgmt_server} service delete {svc_name} -t {tname}"
+        idx_svc = _live_log_push("teardown", "delete_service", cmd_svc, f"[Step 2/5] Removing S3 service '{svc_name}' (if present)...", "running")
+        try:
+            rc, out, err = ssh_exec(
+                f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli service delete {svc_name} -t {tname} -y || redcli service delete {svc_name} -t {tname}"
+            )
+            combined = (out + " " + err).strip()
+            svc_msg = combined.splitlines()[-1] if combined else f"Checked/removed service '{svc_name}'"
+            _live_log_update("teardown", idx_svc, svc_msg[:180], "success")
+            steps.append({"step": "delete_service", "status": "success", "message": svc_msg[:180]})
+        except Exception as sexc:
+            _live_log_update("teardown", idx_svc, f"Service step skipped: {str(sexc)[:120]}", "warning")
+
+        # 3. Discover & delete subtenants
+        cmd_sub = f"curl -sk -X DELETE https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants/*"
+        idx_sub = _live_log_push("teardown", "delete_subtenants", cmd_sub, f"[Step 3/5] Deleting subtenants under '{tname}'...", "running")
+        sr = mgmt_request("GET", f"/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants")
+        deleted_subs: List[str] = []
+        if sr.status_code == 200:
+            sraw = sr.json().get("data", [])
+            subs = [s.get("name", s) if isinstance(s, dict) else str(s) for s in (sraw if isinstance(sraw, list) else sraw.keys())]
+            for sub in subs:
+                ds = mgmt_request("DELETE", f"/redapi/v1/clusters/{cluster}/tenants/{tname}/subtenants/{sub}")
+                if ds.status_code in (200, 204):
+                    deleted_subs.append(sub)
+        sub_msg = f"Deleted subtenant(s): {', '.join(deleted_subs) or 'none'}"
+        _live_log_update("teardown", idx_sub, sub_msg, "success")
+        steps.append({"step": "delete_subtenants", "status": "success", "message": sub_msg})
+
+        # 4. Delete tenant admin user via redcli (if provided)
+        if req.admin_user:
+            cmd_usr = f"redcli --server https://{mgmt_server} user delete {req.admin_user} -t {tname}"
+            idx_usr = _live_log_push("teardown", "delete_user", cmd_usr, f"[Step 4/5] Deleting user '{req.admin_user}'...", "running")
+            try:
+                rc, out, err = ssh_exec(
+                    f"redcli user login {mgmt_user} -p '{mgmt_pass}' ; redcli user delete {req.admin_user} -t {tname} -y || redcli user delete {req.admin_user} -t {tname}"
+                )
+                combined = (out + " " + err).strip()
+                usr_msg = combined.splitlines()[-1] if combined else f"Removed user '{req.admin_user}'"
+                _live_log_update("teardown", idx_usr, usr_msg[:180], "success")
+                steps.append({"step": "delete_user", "status": "success", "message": usr_msg[:180]})
+            except Exception as uexc:
+                _live_log_update("teardown", idx_usr, f"User step note: {str(uexc)[:120]}", "warning")
+
+        # 5. Delete tenant via REST /redapi/v1
+        cmd_ten = f"curl -sk -X DELETE https://{mgmt_server}/redapi/v1/clusters/{cluster}/tenants/{tname}"
+        idx_ten = _live_log_push("teardown", "delete_tenant", cmd_ten, f"[Step 5/5] Deleting tenant '{tname}' from cluster '{cluster}'...", "running")
+        dr = mgmt_request("DELETE", f"/redapi/v1/clusters/{cluster}/tenants/{tname}")
+        if dr.status_code in (200, 204):
+            ten_msg = f"HTTP {dr.status_code} OK · Permanently deleted tenant '{tname}'"
+            _live_log_update("teardown", idx_ten, ten_msg, "success")
+            steps.append({"step": "delete_tenant", "status": "success", "message": ten_msg})
+        else:
+            err_txt = f"HTTP {dr.status_code}: {dr.text[:180]}"
+            _live_log_update("teardown", idx_ten, err_txt, "warning")
+            raise RuntimeError(f"Tenant delete failed ({dr.status_code}): {dr.text[:200]}")
+
+        if tname == t_b["name"]:
+            update_tenant_config("tenant_b", {"provisioned": False})
+
+        dur_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        _live_log_finish("teardown")
+        metrics_store.record_event(
+            category="tenant",
+            label=f"Teardown completed: {tname} ({dur_ms} ms)",
+            tenant="tenant_b" if tname == t_b["name"] else "tenant_a",
+            duration_ms=dur_ms,
+            status="success",
+        )
+        return {
+            "status": "deleted",
+            "tenant": tname,
+            "cluster": cluster,
+            "duration_ms": dur_ms,
+            "steps": steps,
+        }
+    except Exception as exc:
+        _live_log_finish("teardown")
+        raise HTTPException(status_code=500, detail=str(exc))

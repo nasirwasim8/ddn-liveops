@@ -8,12 +8,14 @@ import {
   RefreshCw,
   RotateCcw,
   Sliders,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { api } from './api/client';
 import RuntimeDashboard from './pages/RuntimeDashboard';
 import TenantsPage from './pages/TenantsPage';
 import BulkProvisionPage from './pages/BulkProvisionPage';
+import TeardownPage from './pages/TeardownPage';
 import AdminOpsPage from './pages/AdminOpsPage';
 import WorkloadsPage from './pages/WorkloadsPage';
 import LiveChatPage from './pages/LiveChatPage';
@@ -21,7 +23,7 @@ import InfiniaExplorerPage from './pages/InfiniaExplorerPage';
 import CheckpointPage from './pages/CheckpointPage';
 import ResetSettingsPage from './pages/ResetSettingsPage';
 
-type TabId = 'runtime' | 'tenants' | 'bulk' | 'admin' | 'workloads' | 'chat' | 'explorer' | 'checkpoint' | 'reset';
+type TabId = 'runtime' | 'tenants' | 'bulk' | 'teardown' | 'admin' | 'workloads' | 'chat' | 'explorer' | 'checkpoint' | 'reset';
 
 interface NavGroup {
   heading: string;
@@ -43,6 +45,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'tenants', label: 'Live Tenant Onboarding', icon: Users },
       { id: 'bulk', label: 'Bulk Provisioning', icon: Layers },
+      { id: 'teardown', label: 'Teardown Wizard', icon: Trash2 },
     ],
   },
   {
@@ -199,6 +202,7 @@ export default function App() {
             {tab === 'runtime' && <RuntimeDashboard />}
             {tab === 'tenants' && <TenantsPage />}
             {tab === 'bulk' && <BulkProvisionPage />}
+            {tab === 'teardown' && <TeardownPage />}
             {tab === 'admin' && <AdminOpsPage />}
             {tab === 'workloads' && <WorkloadsPage />}
             {tab === 'chat' && <LiveChatPage onNavigate={(t) => setTab(t)} />}
