@@ -491,13 +491,32 @@ export function openValidationReport(data: any): void {
       color: var(--blue);
     }
     .footer {
-      margin-top: 34px;
-      padding-top: 18px;
+      margin-top: 24px;
+      padding-top: 16px;
       border-top: 1px solid var(--hairline);
       display: flex;
       justify-content: space-between;
       font-size: 11px;
       color: var(--muted);
+    }
+    .disclaimer {
+      margin-top: 28px;
+      border: 1px solid #DBEAFE;
+      border-left: 4px solid var(--blue);
+      background: #F8FAFC;
+      border-radius: 14px;
+      padding: 16px 20px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #475569;
+    }
+    .disclaimer-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--blue);
+      margin-bottom: 5px;
     }
     @media print {
       body { background: #FFFFFF; padding: 0; }
@@ -706,9 +725,14 @@ export function openValidationReport(data: any): void {
         : ''
     }
 
+    <div class="disclaimer">
+      <div class="disclaimer-title">Demo Scope &amp; Functional Validation Notice</div>
+      This report captures actual operations executed live during today&rsquo;s demonstration on a compact, single-GPU lab workstation and single-node DDN Infinia 2.5 instance. Latency and throughput figures reflect real-time session telemetry and are <strong>not</strong> intended as formal performance benchmarks or hero numbers. The primary objective of this validation is to demonstrate <strong>operational resiliency and core DDN Infinia 2.5 functionality</strong> &mdash; including real LLM KV-cache offloading, strict multi-tenant isolation, zero-disruption day-2 administrative operations, concurrent workload stability, and rapid recovery. Production multi-node DDN Infinia clusters scale throughput linearly with significantly lower tail latencies.
+    </div>
+
     <div class="footer">
-      <span>DDN Infinia 2.5 — Inference &amp; Multi-Tenancy Validation Report</span>
-      <span>Note: Single-node lab environment; multi-node production Infinia clusters scale throughput linearly.</span>
+      <span>DDN Infinia 2.5 — Live Functional &amp; Operational Validation Report</span>
+      <span>Generated live on ${esc(generatedDate)}</span>
     </div>
   </div>
 
