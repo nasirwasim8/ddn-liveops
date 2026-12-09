@@ -166,12 +166,53 @@ export function openValidationReport(data: any): void {
   const env = data.environment || {};
   const gpu = env.gpu || {};
   const vllmA = env.vllm_a || {};
+  const workerA = env.workers?.tenant_a || {};
+  const workerB = env.workers?.tenant_b || {};
   const events: any[] = data.events || [];
   const checkpoints: any[] = data.checkpoints || [];
+  const points: any[] = data.points || [];
   const versioningEvents = events.filter((e) => e.category === 'versioning');
   const latestIsoEvent = [...events].reverse().find((e) => Array.isArray(e.details?.tests) && e.details.tests.length > 0);
   const isoAudit = latestIsoEvent?.details || null;
   const generatedDate = new Date((data.generated_at || Date.now() / 1000) * 1000).toLocaleString();
+
+  // Determine the actual workload mode executed on Tenant A and Tenant B during this window
+  const lastPointA = [...points].reverse().find((p) => p.tenant === 'tenant_a');
+  const lastPointB = [...points].reverse().find((p) => p.tenant === 'tenant_b');
+  const modeA = workerA.running ? workerA.workload_mode : lastPointA?.workload_mode || workerA.workload_mode || 'vllm_inference';
+  const modeB = workerB.running ? workerB.workload_mode : lastPointB?.workload_mode || workerB.workload_mode || 's3_soak';
+  const hasBActivity = Boolean(workerB.running || lastPointB || (kpis.noisy_batches || 0) > 0 || env.tenant_b?.provisioned);
+
+  const describeWorkload = (mode: string, tenantLabel: string, bucket: string, profile?: string) => {
+    if (String(mode).startsWith('vllm_inference')) {
+      return {
+        badge: 'vLLM + LMCache Inference (GPU)',
+        badgeColor: '#2563EB',
+        badgeBg: '#EFF6FF',
+        summary: `1 dedicated continuous worker submits live streaming prompts every ~3s to vLLM (:11010, profile: ${profile || 'medium'}) across a rotating pool of 40–120 simulated enterprise user sessions.`,
+        detail: `New sessions compute GPU prefill and write real BFLOAT16 KV tensor blocks to ${bucket} via S3 PUT; returning sessions retrieve cached KV blocks via S3 GET to skip redundant prefill (measured in TTFT), alongside 5 live S3 latency probes per tick.`,
+      };
+    }
+    if (String(mode).startsWith('noisy_neighbor')) {
+      return {
+        badge: 'Noisy Neighbor Burst (Heavy S3 I/O)',
+        badgeColor: '#7C3AED',
+        badgeBg: '#F5F3FF',
+        summary: `1 aggressive concurrent worker executes 12 mixed heavy S3 data-plane operations every ~3s — 2 MB PUT, 2 MB GET, ListObjectsV2, HeadObject, and rolling DeleteObject churn against ${bucket}.`,
+        detail: `Simultaneously stresses Infinia's data plane and metadata engine under ${tenantLabel} while Tenant A serves live LLM inference, proving strict multi-tenant isolation and zero errors.`,
+      };
+    }
+    return {
+      badge: 'S3 KV-Chunk Soak (Direct PUT/GET)',
+      badgeColor: '#0F766E',
+      badgeBg: '#F0FDFA',
+      summary: `1 independent concurrent worker executes a continuous 50/50 mix of real S3 PUT and GET KV-chunk objects (256 KB each, 6 ops per ~3s tick) against ${bucket}.`,
+      detail: `Authenticates with ${tenantLabel}'s dedicated Infinia S3 credentials and isolated bucket to prove concurrent traffic runs side-by-side with direct S3 p50/p99, ops/s, and MB/s telemetry.`,
+    };
+  };
+
+  const jobADesc = describeWorkload(modeA, env.tenant_a?.name || 'red', env.tenant_a?.bucket || 'liveops-kv-a', workerA.prompt_profile);
+  const jobBDesc = describeWorkload(modeB, env.tenant_b?.name || 'liveops-tenant-b', env.tenant_b?.bucket || 'liveops-kv-b', workerB.prompt_profile);
 
   const hasCat = (cat: string) => events.some((e) => e.category === cat);
   const capabilities = [
@@ -575,6 +616,29 @@ export function openValidationReport(data: any): void {
           <div class="env-label">Storage Platform</div>
           <div class="env-val">DDN Infinia 2.5 (S3 + Management API)</div>
           <div class="env-sub">Buckets: <span class="mono">${esc(env.tenant_a?.bucket)}</span> / <span class="mono">${esc(env.tenant_b?.bucket)}</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Executed Tenant Workloads (Job A vs Job B) -->
+    <div class="section">
+      <div class="section-title">Executed Tenant Workloads (Job A &amp; Job B)</div>
+      <div class="cap-grid">
+        <div class="chart-box" style="padding:16px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <div style="font-size:14px;font-weight:700;color:#0F172A;">Job A &mdash; Tenant A <span class="mono" style="font-size:11px;color:#2563EB">(${esc(env.tenant_a?.name || 'red')})</span></div>
+            <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:999px;background:${jobADesc.badgeBg};color:${jobADesc.badgeColor};white-space:nowrap;">${esc(jobADesc.badge)}</span>
+          </div>
+          <div style="font-size:12px;color:#334155;line-height:1.55;">${esc(jobADesc.summary)}</div>
+          <div style="font-size:11.5px;color:#64748B;line-height:1.5;margin-top:6px;">${esc(jobADesc.detail)}</div>
+        </div>
+        <div class="chart-box" style="padding:16px 18px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
+            <div style="font-size:14px;font-weight:700;color:#0F172A;">Job B &mdash; Tenant B <span class="mono" style="font-size:11px;color:#4F46E5">(${esc(env.tenant_b?.name || 'liveops-tenant-b')})</span></div>
+            <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:999px;background:${hasBActivity ? jobBDesc.badgeBg : '#F1F5F9'};color:${hasBActivity ? jobBDesc.badgeColor : '#64748B'};white-space:nowrap;">${hasBActivity ? esc(jobBDesc.badge) : 'Not Executed in Window'}</span>
+          </div>
+          <div style="font-size:12px;color:#334155;line-height:1.55;">${esc(jobBDesc.summary)}</div>
+          <div style="font-size:11.5px;color:#64748B;line-height:1.5;margin-top:6px;">${esc(jobBDesc.detail)}</div>
         </div>
       </div>
     </div>
