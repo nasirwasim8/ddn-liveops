@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Download, FileText, Flag, Info, Play, Square, X } from 'lucide-react';
+import { Activity, AlertTriangle, Check, Copy, Download, FileText, Flag, Info, Play, RefreshCw, Sparkles, Square, X } from 'lucide-react';
 import { api, EventMarker, formatDuration, formatTime, MetricPoint } from '../api/client';
 import { openValidationReport } from '../utils/generateReport';
 
@@ -24,6 +24,22 @@ export default function RuntimeDashboard() {
   const [busy, setBusy] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
   const [showMetricGuide, setShowMetricGuide] = useState(false);
+  const [analysis, setAnalysis] = useState<any>(null);
+  const [analyzeBusy, setAnalyzeBusy] = useState(false);
+  const [llmBusy, setLlmBusy] = useState(false);
+  const [copiedTalkTrack, setCopiedTalkTrack] = useState(false);
+
+  const handleAnalyze = async (useLlm = false) => {
+    if (useLlm) setLlmBusy(true);
+    else setAnalyzeBusy(true);
+    try {
+      const res = await api.analyzeDashboard(hours, useLlm);
+      setAnalysis(res);
+    } finally {
+      if (useLlm) setLlmBusy(false);
+      else setAnalyzeBusy(false);
+    }
+  };
 
   const handleOpenReport = async () => {
     setReportBusy(true);
@@ -221,6 +237,15 @@ export default function RuntimeDashboard() {
             >
               <Download className="h-4 w-4 text-slate-500" /> Export CSV
             </a>
+            <button
+              disabled={analyzeBusy}
+              onClick={() => handleAnalyze(false)}
+              title="Analyze the exact live telemetry currently plotted on this chart"
+              className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-sm font-semibold text-indigo-700 shadow-2xs hover:bg-indigo-100 disabled:opacity-50 transition"
+            >
+              <Sparkles className="h-4 w-4 text-indigo-600" />
+              {analyzeBusy ? 'Analyzing...' : 'Analyze Chart'}
+            </button>
             <button
               disabled={reportBusy}
               onClick={handleOpenReport}
@@ -427,6 +452,137 @@ export default function RuntimeDashboard() {
               Errors: {statsA?.total_errors || 0}
             </span>
           </div>
+        </div>
+      )}
+
+      {/* Point-in-Time Telemetry Brief (Hybrid: Deterministic Ground Truth + Optional Local LLM) */}
+      {analysis && (
+        <div className="rounded-xl border border-indigo-200/90 bg-white p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Sparkles className="h-5 w-5 text-indigo-600" />
+              <h2 className="text-base font-semibold text-slate-900">
+                Point-in-Time Chart Analysis ({analysis.window_label} window)
+              </h2>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  analysis.verdict_tone === 'warn'
+                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                    : analysis.verdict_tone === 'good'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                {analysis.verdict}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={analyzeBusy || llmBusy}
+                onClick={() => handleAnalyze(false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${analyzeBusy ? 'animate-spin' : ''}`} />
+                Refresh Snapshot
+              </button>
+              <button
+                type="button"
+                disabled={llmBusy || !analysis.llm_available}
+                onClick={() => handleAnalyze(true)}
+                title={
+                  analysis.llm_available
+                    ? `Ask live local ${analysis.llm_model} (:11010) to articulate these exact verified facts`
+                    : 'Start local vLLM server (:11010) to enable LLM executive articulation'
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs hover:bg-blue-700 disabled:opacity-45 transition"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {llmBusy ? 'Articulating on Local GPU...' : 'Articulate with Local LLM'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setAnalysis(null)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                title="Close analysis"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <p className="text-sm font-medium text-slate-800">{analysis.headline}</p>
+
+          {analysis.key_points?.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {analysis.key_points.map((pt: any, i: number) => (
+                <div
+                  key={i}
+                  className="rounded-lg border border-slate-200/80 bg-slate-50/70 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-900">{pt.title}</span>
+                    <span className="rounded-md bg-blue-50 border border-blue-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                      {pt.badge}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs leading-relaxed text-slate-600">{pt.detail}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {analysis.honest_notes?.length > 0 && (
+            <div className="rounded-lg border border-amber-200/80 bg-amber-50/60 px-3.5 py-2.5 text-xs text-amber-950 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold text-amber-900">
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                Candid Audit &amp; Anomaly Notes (100% Live Chart Ground Truth)
+              </div>
+              <ul className="list-disc pl-5 space-y-0.5 text-amber-900/90">
+                {analysis.honest_notes.map((n: string, idx: number) => (
+                  <li key={idx}>{n}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {analysis.llm_error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {analysis.llm_error}
+            </div>
+          )}
+
+          {analysis.llm_narrative && (
+            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-blue-900">
+                  <Sparkles className="h-4 w-4 text-blue-600" />
+                  Executive Talk Track · Articulated Live by{' '}
+                  <span className="font-mono">{analysis.llm_model}</span>
+                  {analysis.llm_latency_ms ? (
+                    <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 border border-blue-100">
+                      {analysis.llm_latency_ms} ms
+                    </span>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(analysis.llm_narrative);
+                    setCopiedTalkTrack(true);
+                    setTimeout(() => setCopiedTalkTrack(false), 1800);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                >
+                  {copiedTalkTrack ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                  {copiedTalkTrack ? 'Copied' : 'Copy'}
+                </button>
+              </div>
+              <div className="whitespace-pre-line text-xs leading-relaxed text-slate-800">
+                {analysis.llm_narrative}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.core.config import get_tenant_config, load_config
 from app.core.metrics_store import metrics_store
+from app.services.dashboard_analyzer import analyze_dashboard
 from app.services.load_generator import load_manager
 from app.services.workload_manager import get_gpu_status, get_vllm_status
 
@@ -36,6 +37,14 @@ def get_timeseries(
 @router.get("/metrics/summary")
 def get_metrics_summary(hours: float = Query(24.0, ge=0.05, le=168.0)):
     return metrics_store.get_summary(hours=hours)
+
+
+@router.get("/metrics/analyze")
+def get_dashboard_analysis(
+    hours: float = Query(0.25, ge=0.05, le=168.0),
+    use_llm: bool = Query(False),
+):
+    return analyze_dashboard(hours=hours, use_llm=use_llm)
 
 
 @router.get("/metrics/export.csv")

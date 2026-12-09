@@ -77,6 +77,8 @@ export const api = {
     ),
   getSummary: (hours = 24) => req<any>(`/metrics/summary?hours=${hours}`),
   getReportData: (hours = 24) => req<any>(`/metrics/report-data?hours=${hours}`),
+  analyzeDashboard: (hours = 0.25, useLlm = false) =>
+    req<any>(`/metrics/analyze?hours=${hours}&use_llm=${useLlm ? 'true' : 'false'}`),
   postEvent: (label: string, category = 'manual', tenant = 'tenant_a') =>
     req<any>('/events', { method: 'POST', body: JSON.stringify({ label, category, tenant }) }),
 
