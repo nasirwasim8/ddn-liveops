@@ -5,7 +5,10 @@ from fastapi import APIRouter, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel
 
+from app.core.config import get_tenant_config, load_config
 from app.core.metrics_store import metrics_store
+from app.services.load_generator import load_manager
+from app.services.workload_manager import get_gpu_status, get_vllm_status
 
 router = APIRouter()
 
@@ -43,6 +46,80 @@ def export_metrics_csv(hours: float = Query(24.0, ge=0.05, le=168.0)):
         media_type="text/csv",
         headers={"Content-Disposition": "attachment; filename=liveops_24h_metrics.csv"},
     )
+
+
+@router.get("/metrics/report-data")
+def get_report_data(hours: float = Query(24.0, ge=0.05, le=168.0)):
+    """Structured live validation payload for the 1-click executive Proof Report (HTML/PDF)."""
+    rows = metrics_store.query_metrics(hours=hours, max_points=100000)
+    chart_points = metrics_store.query_metrics(hours=hours, max_points=180)
+    events = metrics_store.query_events(hours=hours)
+    checkpoints = metrics_store.list_checkpoints(limit=10)
+    summary = metrics_store.get_summary(hours=hours)
+
+    total_samples = len(rows)
+    total_errors = sum(int(r.get("error_count") or 0) for r in rows)
+    fulfilled = [r for r in rows if int(r.get("error_count") or 0) == 0]
+    vllm_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("vllm_inference")]
+    soak_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("s3_soak")]
+    noisy_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("noisy_neighbor")]
+
+    prefill_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_miss_prefill"]
+    reuse_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_hit_reuse"]
+
+    def _avg(items, field):
+        vals = [float(x.get(field) or 0) for x in items if float(x.get(field) or 0) > 0]
+        return round(sum(vals) / len(vals), 2) if vals else 0.0
+
+    def _max(items, field):
+        vals = [float(x.get(field) or 0) for x in items if float(x.get(field) or 0) > 0]
+        return round(max(vals), 2) if vals else 0.0
+
+    tagged_vllm = len(prefill_rows) + len(reuse_rows)
+    kv_reuse_pct = round((len(reuse_rows) / tagged_vllm) * 100.0, 1) if tagged_vllm else 0.0
+
+    cfg = load_config()
+    t_a = get_tenant_config("tenant_a")
+    t_b = get_tenant_config("tenant_b")
+
+    return {
+        "generated_at": __import__("time").time(),
+        "window_hours": hours,
+        "mode": cfg.get("mode", "live"),
+        "environment": {
+            "gpu": get_gpu_status(),
+            "vllm_a": get_vllm_status("tenant_a"),
+            "tenant_a": {"name": t_a.get("name", "red"), "bucket": t_a.get("bucket", "liveops-kv-a")},
+            "tenant_b": {
+                "name": t_b.get("name", "liveops-tenant-b"),
+                "bucket": t_b.get("bucket", "liveops-kv-b"),
+                "provisioned": bool(t_b.get("provisioned", False)),
+            },
+            "workers": load_manager.status_all(),
+        },
+        "kpis": {
+            "uptime_seconds": summary.get("uptime_seconds", 0.0),
+            "total_samples": total_samples,
+            "fulfilled_count": len(fulfilled),
+            "total_errors": total_errors,
+            "vllm_requests": len(vllm_rows),
+            "prefill_count": len(prefill_rows),
+            "reuse_count": len(reuse_rows),
+            "kv_reuse_pct": kv_reuse_pct,
+            "avg_ttft_ms": _avg(vllm_rows, "ttft_ms"),
+            "avg_prefill_ttft_ms": _avg(prefill_rows, "ttft_ms"),
+            "avg_reuse_ttft_ms": _avg(reuse_rows, "ttft_ms"),
+            "avg_tokens_per_sec": _avg(vllm_rows, "tokens_per_sec"),
+            "s3_p50_ms": _avg(fulfilled, "s3_p50_ms"),
+            "s3_p99_ms": _avg(fulfilled, "s3_p99_ms"),
+            "peak_s3_p99_ms": _max(fulfilled, "s3_p99_ms"),
+            "soak_batches": len(soak_rows),
+            "noisy_batches": len(noisy_rows),
+        },
+        "points": chart_points,
+        "events": events,
+        "checkpoints": checkpoints,
+    }
 
 
 @router.get("/events")

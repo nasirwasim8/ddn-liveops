@@ -10,8 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Download, Flag, Play, Square } from 'lucide-react';
+import { Activity, Download, FileText, Flag, Play, Square } from 'lucide-react';
 import { api, EventMarker, formatDuration, formatTime, MetricPoint } from '../api/client';
+import { openValidationReport } from '../utils/generateReport';
 
 export default function RuntimeDashboard() {
   const [hours, setHours] = useState<number>(0.25); // default 15 min for crisp live view
@@ -21,6 +22,17 @@ export default function RuntimeDashboard() {
   const [health, setHealth] = useState<any>(null);
   const [markerLabel, setMarkerLabel] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reportBusy, setReportBusy] = useState(false);
+
+  const handleOpenReport = async () => {
+    setReportBusy(true);
+    try {
+      const reportData = await api.getReportData(hours);
+      openValidationReport(reportData);
+    } finally {
+      setReportBusy(false);
+    }
+  };
 
   const load = async () => {
     try {
@@ -208,6 +220,15 @@ export default function RuntimeDashboard() {
             >
               <Download className="h-4 w-4 text-slate-500" /> Export CSV
             </a>
+            <button
+              disabled={reportBusy}
+              onClick={handleOpenReport}
+              title="Generate branded Apple-style Live Validation Report (HTML / Printable PDF)"
+              className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-sm font-semibold text-blue-700 shadow-2xs hover:bg-blue-100 disabled:opacity-50 transition"
+            >
+              <FileText className="h-4 w-4 text-blue-600" />
+              {reportBusy ? 'Building Report...' : 'Proof Report'}
+            </button>
             <button
               disabled={busy}
               onClick={toggleTenantA}
