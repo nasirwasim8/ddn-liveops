@@ -354,13 +354,9 @@ class TenantWorkloadWorker:
                     s3.put_object(Bucket=bucket, Key=key, Body=payload)
                     self._key_ring.append(key)
                     bytes_xfer += len(payload)
-                    # Bounded ring (max 200 objects = ~400 MB) so Explorer visibly grows during demos without filling lab VM
-                    if len(self._key_ring) > 200:
-                        old_key = self._key_ring.pop(0)
-                        try:
-                            s3.delete_object(Bucket=bucket, Key=old_key)
-                        except Exception:
-                            pass
+                    # Soft in-memory ring (up to 1500 objects = ~3 GB) backed by non-blocking S3 LRU janitor (3.0 GB -> 2.2 GB)
+                    if len(self._key_ring) > 1500:
+                        self._key_ring.pop(0)
                 elif i % 4 == 1:
                     # Heavy 2 MB GET
                     key = random.choice(self._key_ring)
@@ -384,6 +380,16 @@ class TenantWorkloadWorker:
         p99 = _percentile(latencies_ms, 99) if latencies_ms else 0.0
         ops_s = len(latencies_ms) / elapsed
         mbps = (bytes_xfer / (1024 * 1024)) / elapsed
+
+        # Non-blocking S3 LRU janitor for Noisy Neighbor blobs (3.0 GB high-water -> 2.2 GB low-water)
+        now_ts = time.time()
+        if now_ts - self._last_gc_ts >= 60.0:
+            self._last_gc_ts = now_ts
+            threading.Thread(
+                target=self._evict_old_noisy_blobs_if_needed,
+                name=f"liveops-noisy-gc-{self.tenant_key}",
+                daemon=True,
+            ).start()
 
         return {
             "ts": time.time(),
@@ -567,6 +573,58 @@ class TenantWorkloadWorker:
                 batch = to_delete[i : i + 500]
                 if batch:
                     s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+        except Exception:
+            pass
+        finally:
+            self._gc_lock.release()
+
+    def _evict_old_noisy_blobs_if_needed(
+        self,
+        high_water_bytes: int = 3 * 1024 * 1024 * 1024,
+        low_water_bytes: int = int(2.2 * 1024 * 1024 * 1024),
+    ) -> None:
+        """Non-blocking LRU janitor for Tenant B Noisy Neighbor blobs: breathes cleanly between 2.2 GB and 3.0 GB."""
+        if not self._gc_lock.acquire(blocking=False):
+            return
+        try:
+            cfg = load_config()
+            if cfg.get("mode") != "live":
+                return
+            tcfg = get_tenant_config(self.tenant_key)
+            bucket = tcfg.get("bucket")
+            if not bucket or not tcfg.get("access_key"):
+                return
+            s3 = get_s3_client(self.tenant_key)
+            prefix = f"noisy-burst/{self.tenant_key}/"
+            paginator = s3.get_paginator("list_objects_v2")
+            blobs: List[Dict[str, Any]] = []
+            total_bytes = 0
+            for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+                for obj in page.get("Contents", []):
+                    size = int(obj.get("Size", 0))
+                    blobs.append({"Key": obj["Key"], "Size": size, "LastModified": obj.get("LastModified")})
+                    total_bytes += size
+
+            if total_bytes <= high_water_bytes:
+                return
+
+            blobs.sort(key=lambda o: o["LastModified"].timestamp() if o.get("LastModified") else 0.0)
+            to_delete: List[Dict[str, str]] = []
+            deleted_keys = set()
+            for obj in blobs:
+                if total_bytes <= low_water_bytes:
+                    break
+                to_delete.append({"Key": obj["Key"]})
+                deleted_keys.add(obj["Key"])
+                total_bytes -= obj["Size"]
+
+            for i in range(0, len(to_delete), 500):
+                batch = to_delete[i : i + 500]
+                if batch:
+                    s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+
+            if deleted_keys:
+                self._key_ring = [k for k in self._key_ring if k not in deleted_keys]
         except Exception:
             pass
         finally:
