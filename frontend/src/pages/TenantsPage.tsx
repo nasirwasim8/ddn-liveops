@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, Play, RefreshCw, ShieldCheck, Terminal, UserPlus, Users } from 'lucide-react';
+import { Building2, CheckCircle2, Info, Play, RefreshCw, ShieldCheck, Terminal, UserPlus, Users } from 'lucide-react';
 import { api } from '../api/client';
 
 export default function TenantsPage() {
@@ -10,6 +10,7 @@ export default function TenantsPage() {
   const [adminUser, setAdminUser] = useState('liveops_b_admin');
   const [provResult, setProvResult] = useState<any>(null);
   const [isoResult, setIsoResult] = useState<any>(null);
+  const [openIsoTestId, setOpenIsoTestId] = useState<number | null>(null);
   const [cliEntries, setCliEntries] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -316,36 +317,66 @@ export default function TenantsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {isoResult.tests.map((t: any) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 pr-3 font-mono font-semibold text-slate-500">{t.id}</td>
-                      <td className="py-2.5 pr-3">
-                        <div className="font-semibold text-slate-900">{t.vector}</div>
-                        <div className="text-[11px] text-slate-500">{t.threat}</div>
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-700">
-                        <span className="text-indigo-700">{t.actor}</span> →{' '}
-                        <span className="text-blue-700 break-all">{t.target}</span>
-                      </td>
-                      <td className="py-2.5 pr-3 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                            t.passed
-                              ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border border-rose-200 bg-rose-100 text-rose-700'
-                          }`}
-                        >
-                          {t.passed ? 'PASS' : 'FAIL'} · {t.http_status}
-                        </span>
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-600 max-w-xs truncate" title={t.raw_response}>
-                        {t.raw_response}
-                      </td>
-                      <td className="py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
-                        {t.duration_ms} ms
-                      </td>
-                    </tr>
-                  ))}
+                  {isoResult.tests.map((t: any) => {
+                    const plainHelp: Record<number, string> = {
+                      1: 'Checks whether Tenant B can even see Tenant A’s bucket names when asking Infinia for a list of buckets. PASS means Tenant A’s namespace is completely invisible to Tenant B.',
+                      2: 'Tenant B tries to list the files inside Tenant A’s bucket (liveops-kv-a). PASS means Infinia blocks metadata discovery so Tenant B cannot see what AI models or KV-cache files Tenant A is storing.',
+                      3: 'We grab a real, live KV-cache file key from Tenant A’s bucket and try to download it using Tenant B’s credentials. PASS proves that even if an attacker guesses or leaks an exact file name, Infinia refuses to serve the data.',
+                      4: 'Tenant B tries to upload a fake file into Tenant A’s bucket. PASS proves a malicious tenant cannot tamper with or poison another tenant’s AI KV-cache memory.',
+                      5: 'Reverses the direction: baseline Tenant A (red) tries to peek inside Tenant B’s bucket (liveops-kv-b). PASS proves strict two-way isolation — neither tenant can cross into the other.',
+                    };
+                    const isOpen = openIsoTestId === t.id;
+                    return (
+                      <React.Fragment key={t.id}>
+                        <tr className="hover:bg-slate-50/70">
+                          <td className="py-2.5 pr-3 font-mono font-semibold text-slate-500">{t.id}</td>
+                          <td className="py-2.5 pr-3">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-slate-900">{t.vector}</span>
+                              <button
+                                type="button"
+                                onClick={() => setOpenIsoTestId((prev) => (prev === t.id ? null : t.id))}
+                                title="Click for plain-English explanation"
+                                className="rounded p-0.5 text-blue-500 hover:bg-blue-50 hover:text-blue-700 transition cursor-pointer"
+                              >
+                                <Info className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                            <div className="text-[11px] text-slate-500">{t.threat}</div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-700">
+                            <span className="text-indigo-700">{t.actor}</span> →{' '}
+                            <span className="text-blue-700 break-all">{t.target}</span>
+                          </td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                t.passed
+                                  ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border border-rose-200 bg-rose-100 text-rose-700'
+                              }`}
+                            >
+                              {t.passed ? 'PASS' : 'FAIL'} · {t.http_status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-600 max-w-xs truncate" title={t.raw_response}>
+                            {t.raw_response}
+                          </td>
+                          <td className="py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                            {t.duration_ms} ms
+                          </td>
+                        </tr>
+                        {isOpen && (
+                          <tr className="bg-blue-50/60">
+                            <td colSpan={6} className="px-4 py-2.5 text-xs leading-relaxed text-slate-700">
+                              <strong className="text-blue-800">What Test #{t.id} ({t.vector}) proves:</strong>{' '}
+                              {plainHelp[t.id] || t.raw_response}
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

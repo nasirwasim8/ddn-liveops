@@ -522,6 +522,14 @@ def verify_tenant_isolation():
         tenant="tenant_b",
         duration_ms=total_ms,
         status="success" if all_passed else "failed",
+        details={
+            "endpoint": endpoint,
+            "vhost_a": vhost_a,
+            "vhost_b": vhost_b,
+            "passed_count": passed_count,
+            "total_count": len(tests),
+            "tests": tests,
+        },
     )
 
     return {

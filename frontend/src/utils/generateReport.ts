@@ -169,6 +169,8 @@ export function openValidationReport(data: any): void {
   const events: any[] = data.events || [];
   const checkpoints: any[] = data.checkpoints || [];
   const versioningEvents = events.filter((e) => e.category === 'versioning');
+  const latestIsoEvent = [...events].reverse().find((e) => Array.isArray(e.details?.tests) && e.details.tests.length > 0);
+  const isoAudit = latestIsoEvent?.details || null;
   const generatedDate = new Date((data.generated_at || Date.now() / 1000) * 1000).toLocaleString();
 
   const hasCat = (cat: string) => events.some((e) => e.category === cat);
@@ -662,6 +664,41 @@ export function openValidationReport(data: any): void {
           .join('')}
       </div>
     </div>
+
+    ${
+      isoAudit && isoAudit.tests?.length > 0
+        ? `
+    <div class="section">
+      <div class="section-title">Zero-Trust Multi-Tenant Isolation Audit (${esc(isoAudit.passed_count)}/${esc(isoAudit.total_count)} Passed)</div>
+      <div class="chart-box" style="padding:12px 16px;">
+        <div style="font-size:11.5px;color:#64748B;margin-bottom:10px;">
+          Shared S3 Endpoint: <span class="mono" style="color:#0F172A;font-weight:600">${esc(isoAudit.endpoint)}</span> &middot;
+          Logical VHosts: <span class="mono" style="color:#2563EB">${esc(isoAudit.vhost_a)}</span> &harr;
+          <span class="mono" style="color:#4F46E5">${esc(isoAudit.vhost_b)}</span>
+        </div>
+        <table>
+          <thead>
+            <tr><th>#</th><th>Attack Vector / Threat</th><th>Actor &rarr; Target</th><th>Result</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+            ${isoAudit.tests
+              .map(
+                (t: any) => `
+              <tr>
+                <td class="mono">${esc(t.id)}</td>
+                <td><strong>${esc(t.vector)}</strong> <span style="color:#64748B">(${esc(t.threat)})</span></td>
+                <td class="mono">${esc(t.actor)} &rarr; ${esc(t.target)}</td>
+                <td style="font-weight:700;color:${t.passed ? '#059669' : '#B91C1C'}">${t.passed ? 'PASS' : 'FAIL'} &middot; ${esc(t.http_status)}</td>
+                <td class="mono">${esc(t.duration_ms)} ms</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`
+        : ''
+    }
 
     ${
       checkpoints.length > 0
