@@ -86,15 +86,19 @@ export default function TenantsPage() {
     try {
       const res = await api.verifyIsolation();
       setIsoResult(res);
-      setCliEntries((prev) => [
-        ...prev,
-        {
-          step: 'verify_isolation',
-          command: `aws s3api list-objects-v2 --bucket ${res.tested_bucket} --profile ${tenantName} --no-verify-ssl`,
-          output: res.detail,
-          status: res.isolated ? 'success' : 'warning',
-        },
-      ]);
+      if (res.cli_log?.length) {
+        setCliEntries((prev) => [...prev, ...res.cli_log]);
+      } else {
+        setCliEntries((prev) => [
+          ...prev,
+          {
+            step: 'verify_isolation',
+            command: `aws s3api list-objects-v2 --bucket ${res.tested_bucket} --profile ${tenantName} --no-verify-ssl`,
+            output: res.detail,
+            status: res.isolated ? 'success' : 'warning',
+          },
+        ]);
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -266,13 +270,90 @@ export default function TenantsPage() {
 
       {isoResult && (
         <div
-          className={`rounded-xl border p-4 text-sm ${
+          className={`rounded-xl border p-5 space-y-4 ${
             isoResult.isolated
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-rose-200 bg-rose-50 text-rose-800'
+              ? 'border-emerald-200 bg-white shadow-2xs'
+              : 'border-rose-200 bg-rose-50'
           }`}
         >
-          <strong>Cross-Tenant Isolation Check:</strong> {isoResult.detail}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className={`h-5 w-5 ${isoResult.isolated ? 'text-emerald-600' : 'text-rose-600'}`} />
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Zero-Trust Multi-Tenant Isolation Audit ({isoResult.passed_count ?? 1}/{isoResult.total_count ?? 1} Passed)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Shared Infinia S3 Endpoint:{' '}
+                  <span className="font-mono font-semibold text-slate-700">{isoResult.endpoint}</span> · Logical VHosts:{' '}
+                  <span className="font-mono text-blue-700">{isoResult.vhost_a}</span> ↔{' '}
+                  <span className="font-mono text-indigo-700">{isoResult.vhost_b}</span>
+                </p>
+              </div>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-xs font-bold ${
+                isoResult.isolated
+                  ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border border-rose-200 bg-rose-100 text-rose-700'
+              }`}
+            >
+              {isoResult.isolated ? 'ISOLATION VERIFIED' : 'ISOLATION BREACH'}
+            </span>
+          </div>
+
+          {isoResult.tests?.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 text-[11px] font-semibold uppercase text-slate-500">
+                  <tr>
+                    <th className="py-2 pr-3">#</th>
+                    <th className="py-2 pr-3">Attack Vector / Threat</th>
+                    <th className="py-2 pr-3">Actor → Target</th>
+                    <th className="py-2 pr-3">Result</th>
+                    <th className="py-2 pr-3">Live Infinia S3 Response</th>
+                    <th className="py-2 text-right">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {isoResult.tests.map((t: any) => (
+                    <tr key={t.id} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 pr-3 font-mono font-semibold text-slate-500">{t.id}</td>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-semibold text-slate-900">{t.vector}</div>
+                        <div className="text-[11px] text-slate-500">{t.threat}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-700">
+                        <span className="text-indigo-700">{t.actor}</span> →{' '}
+                        <span className="text-blue-700 break-all">{t.target}</span>
+                      </td>
+                      <td className="py-2.5 pr-3 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            t.passed
+                              ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border border-rose-200 bg-rose-100 text-rose-700'
+                          }`}
+                        >
+                          {t.passed ? 'PASS' : 'FAIL'} · {t.http_status}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-[11px] text-slate-600 max-w-xs truncate" title={t.raw_response}>
+                        {t.raw_response}
+                      </td>
+                      <td className="py-2.5 text-right font-mono text-slate-600 whitespace-nowrap">
+                        {t.duration_ms} ms
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="text-sm text-emerald-800">
+              <strong>Cross-Tenant Isolation Check:</strong> {isoResult.detail}
+            </div>
+          )}
         </div>
       )}
 
