@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Download, FileText, Flag, Play, Square } from 'lucide-react';
+import { Activity, Download, FileText, Flag, Info, Play, Square, X } from 'lucide-react';
 import { api, EventMarker, formatDuration, formatTime, MetricPoint } from '../api/client';
 import { openValidationReport } from '../utils/generateReport';
 
@@ -23,6 +23,7 @@ export default function RuntimeDashboard() {
   const [markerLabel, setMarkerLabel] = useState('');
   const [busy, setBusy] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
+  const [showMetricGuide, setShowMetricGuide] = useState(false);
 
   const handleOpenReport = async () => {
     setReportBusy(true);
@@ -329,7 +330,17 @@ export default function RuntimeDashboard() {
 
         <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Tenant A S3 p50 / p99</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+              Tenant A S3 p50 / p99
+              <button
+                type="button"
+                onClick={() => setShowMetricGuide((v) => !v)}
+                title="How S3 p50 / p99 is measured"
+                className="text-slate-400 hover:text-blue-600 transition-colors"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </span>
             <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
               S3 ENGINE
             </span>
@@ -344,7 +355,17 @@ export default function RuntimeDashboard() {
 
         <div className="rounded-xl border border-slate-200/80 bg-white p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-slate-500">Avg TTFT & Throughput</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+              Avg TTFT & Throughput
+              <button
+                type="button"
+                onClick={() => setShowMetricGuide((v) => !v)}
+                title="How TTFT & Throughput is measured"
+                className="text-slate-400 hover:text-blue-600 transition-colors"
+              >
+                <Info className="h-3.5 w-3.5" />
+              </button>
+            </span>
             <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-700">
               INFERENCE
             </span>
@@ -415,6 +436,19 @@ export default function RuntimeDashboard() {
           <div className="flex items-center gap-2">
             <Activity className="h-5 w-5 text-blue-600" />
             <h2 className="text-base font-semibold text-slate-900">Latency & Event Markers (p50 / p99 ms)</h2>
+            <button
+              type="button"
+              onClick={() => setShowMetricGuide((v) => !v)}
+              title="Click to explain what each chart metric measures"
+              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium transition-colors ${
+                showMetricGuide
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-blue-50 text-blue-700 hover:bg-blue-100'
+              }`}
+            >
+              <Info className="h-3.5 w-3.5" />
+              <span>Metrics Guide</span>
+            </button>
           </div>
           <form onSubmit={addMarker} className="flex items-center gap-2">
             <input
@@ -432,6 +466,71 @@ export default function RuntimeDashboard() {
             </button>
           </form>
         </div>
+
+        {showMetricGuide && (
+          <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50/50 p-4 text-xs text-slate-700">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="font-semibold text-slate-900">
+                What We Are Measuring &amp; How Each Line Is Collected (Live Every ~3s)
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMetricGuide(false)}
+                className="rounded p-0.5 text-slate-400 hover:bg-white hover:text-slate-700"
+                title="Close metrics guide"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-lg border border-slate-200/80 bg-white p-2.5">
+                <div className="flex items-center gap-1.5 font-semibold text-blue-700">
+                  <span className="h-2.5 w-2.5 rounded-full bg-blue-600 shrink-0" />
+                  Tenant A S3 p50 (Median)
+                </div>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Median round-trip latency of 5 live Infinia S3 <span className="font-mono">PUT/GET</span> probes per tick against <span className="font-mono">liveops-kv-a</span> while LMCache actively offloads &amp; retrieves BFLOAT16 KV blocks.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200/80 bg-white p-2.5">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-700">
+                  <span className="h-2.5 w-2.5 rounded-full bg-amber-600 shrink-0" />
+                  Tenant A S3 p99 (Tail Latency)
+                </div>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  99th-percentile tail latency of those same <span className="font-mono">liveops-kv-a</span> S3 probes. Proves predictable storage SLA with no sustained degradation during admin ops or noisy-neighbor load.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200/80 bg-white p-2.5">
+                <div className="flex items-center gap-1.5 font-semibold text-emerald-700">
+                  <span className="h-2.5 w-2.5 rounded-full bg-emerald-600 shrink-0" />
+                  Tenant A TTFT (Time to First Token)
+                </div>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Real end-to-end streaming inference latency from local vLLM (<span className="font-mono">:11010</span>). Lower valleys = KV blocks reused from Infinia (prefill skipped); higher peaks = fresh prompt prefill computed on GPU.
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200/80 bg-white p-2.5">
+                <div className="flex items-center gap-1.5 font-semibold text-purple-700">
+                  <span className="h-2.5 w-2.5 rounded-full bg-purple-600 shrink-0" />
+                  Tenant B S3 p99 (Concurrent Tenant)
+                </div>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  99th-percentile S3 latency for Tenant B&apos;s isolated workload on <span className="font-mono">liveops-kv-b</span> (Noisy Neighbor Burst: 12 heavy 2 MB PUT/GET, List, Head &amp; Delete ops/tick; or 256 KB S3 Soak).
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200/80 bg-white p-2.5 md:col-span-2">
+                <div className="flex items-center gap-1.5 font-semibold text-rose-700">
+                  <span className="inline-block w-3 border-t-2 border-dashed border-rose-600 shrink-0" />
+                  Red Dashed Vertical Lines (Operational Event Markers)
+                </div>
+                <p className="mt-1 leading-relaxed text-slate-600">
+                  Exact timestamps of live operations — <span className="font-mono">ADMIN</span>, <span className="font-mono">TENANT</span>, <span className="font-mono">BULK</span>, <span className="font-mono">NOISY START/STOP</span>, <span className="font-mono">CHAT</span>, <span className="font-mono">VERSIONING</span>, <span className="font-mono">CHECKPOINT</span>, <span className="font-mono">RESTORE</span> — overlaid directly on telemetry to verify zero-disruption execution.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="h-80 w-full">
           {chartData.length === 0 ? (
