@@ -28,11 +28,12 @@ def reset_environment(req: ResetRequest):
     cfg = load_config()
     actions = []
 
-    # 1. Stop Job B if running
+    # 1. Stop Job B if running and clear its activity
     worker_b = load_manager.get("tenant_b")
     if worker_b.running:
         worker_b.stop()
         actions.append("Stopped Tenant B workload")
+    worker_b.clear_activity()
 
     # 2. Optionally clean Tenant B objects in live mode
     t_b = get_tenant_config("tenant_b")
@@ -58,7 +59,8 @@ def reset_environment(req: ResetRequest):
     db_counts = metrics_store.reset_for_repeat(clear_tenant_a_metrics=req.clear_tenant_a_metrics)
     if req.clear_tenant_a_metrics:
         metrics_store.set_started_at(time.time())
-        actions.append("Reset 24h uptime clock and cleared all metrics")
+        load_manager.get("tenant_a").clear_activity()
+        actions.append("Reset 24h uptime clock, cleared all metrics & live activity history")
     else:
         actions.append("Cleared Tenant B metrics, event markers, and checkpoints (Tenant A soak preserved)")
 

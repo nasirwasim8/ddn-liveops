@@ -126,6 +126,8 @@ export const api = {
       body: JSON.stringify({ workload_mode, interval_sec, object_kb, prompt_profile }),
     }),
   stopWorkload: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/stop`, { method: 'POST' }),
+  clearWorkloadActivity: (tenant_key: string) =>
+    req<any>(`/workloads/${tenant_key}/clear-activity`, { method: 'POST' }),
   getLmcacheConfig: (tenant_key: string) => req<any>(`/workloads/${tenant_key}/lmcache-config`),
   sendLiveChat: (payload: {
     messages: { role: string; content: string }[];

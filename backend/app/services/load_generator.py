@@ -178,6 +178,15 @@ class TenantWorkloadWorker:
         )
         return self.status()
 
+    def clear_activity(self) -> Dict[str, Any]:
+        self.recent_requests.clear()
+        self._recent_sessions.clear()
+        self._session_counter = 0
+        self.total_ops = 0
+        self.last_sample = {}
+        self.last_error = None
+        return self.status()
+
     def status(self) -> Dict[str, Any]:
         tcfg = get_tenant_config(self.tenant_key)
         return {

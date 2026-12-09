@@ -10,6 +10,7 @@ import {
   Play,
   Square,
   Terminal,
+  Trash2,
 } from 'lucide-react';
 import { api, formatDuration } from '../api/client';
 
@@ -438,9 +439,30 @@ export default function WorkloadsPage() {
               {/* Live Plain-English Traffic Feed (shows non-technical viewers what Job A is actually running) */}
               {slot === 'tenant_a' && worker?.recent_requests?.length > 0 && (
                 <div className="mt-3.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
                     <span>Live Inference Activity ({worker.active_sessions || 0} active simulated user sessions)</span>
-                    <span className="font-mono text-[10px] text-slate-400">Every ~3s</span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-[10px] text-slate-400">Every ~3s</span>
+                      <button
+                        type="button"
+                        disabled={busy === 'clear-tenant_a'}
+                        onClick={async () => {
+                          setBusy('clear-tenant_a');
+                          try {
+                            await api.clearWorkloadActivity('tenant_a');
+                            await load();
+                          } catch (e: any) {
+                            setSlotError((prev) => ({ ...prev, tenant_a: e.message }));
+                          } finally {
+                            setBusy(null);
+                          }
+                        }}
+                        title="Clear previous session history & reset activity counters"
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Clear
+                      </button>
+                    </div>
                   </div>
                   <div className="space-y-1">
                     {[...worker.recent_requests].reverse().slice(0, 3).map((r: any, idx: number) => (

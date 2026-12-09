@@ -131,6 +131,13 @@ def stop_workload(tenant_key: str):
     return load_manager.get(tenant_key).stop()
 
 
+@router.post("/workloads/{tenant_key}/clear-activity")
+def clear_workload_activity(tenant_key: str):
+    if tenant_key not in ("tenant_a", "tenant_b"):
+        raise HTTPException(status_code=404, detail="Invalid tenant_key")
+    return load_manager.get(tenant_key).clear_activity()
+
+
 @router.get("/workloads/{tenant_key}/lmcache-config")
 def get_lmcache_config(tenant_key: str):
     if tenant_key not in ("tenant_a", "tenant_b"):
