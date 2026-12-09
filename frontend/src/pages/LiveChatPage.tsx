@@ -589,19 +589,29 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                     </div>
 
                     {openBadgeInfoId === m.id && (
-                      <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-700">
+                      <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-700 space-y-1">
                         {m.cache_status !== 'kv_hit_reuse' ? (
                           <p>
-                            <strong className="text-amber-800">PREFILL COMPUTE · Offloaded to Infinia:</strong> First time this document session prefix is processed. The GPU computes full attention KV tensors for all prompt tokens, and <strong>LMCache</strong> persists full 256-token <span className="font-mono">BFLOAT16</span> KV blocks into DDN Infinia S3 (<span className="font-mono">liveops-kv-a</span>) so future turns can reuse them.
+                            <strong className="text-amber-800">PREFILL COMPUTE · Offloaded to Infinia:</strong> First time this document session prefix is processed. The GPU computes full attention KV tensors for all prompt tokens, and <strong>LMCache</strong> persists full 256-token <span className="font-mono">BFLOAT16</span> KV blocks into <strong>Tier 3 DDN Infinia S3</strong> (<span className="font-mono">liveops-kv-a</span>) so future turns, evicted sessions, or restarted GPUs can reuse them.
                           </p>
                         ) : m.is_exact_repeat ? (
-                          <p>
-                            <strong className="text-emerald-800">KV CACHE HIT · Reused from Infinia:</strong> Exact same prompt re-run — every full 256-token prefix chunk matched the cached KV tensors stored in Infinia S3, skipping redundant GPU prefill for an apples-to-apples Cold vs. Cached TTFT comparison.
-                          </p>
+                          <>
+                            <p>
+                              <strong className="text-emerald-800">KV CACHE HIT · Reused from Infinia:</strong> Exact same prompt re-run — every full 256-token prefix chunk matched cached KV tensors, skipping redundant GPU prefill for an apples-to-apples Cold vs. Cached TTFT comparison.
+                            </p>
+                            <p className="text-slate-600">
+                              <strong className="text-slate-800">3-Tier KV Hierarchy:</strong> Immediate repeats on the same GPU are served from the hottest tier first (<strong>Tier 1 GPU HBM / Tier 2 CPU RAM</strong>). Once local memory evicts older sessions, across multiple GPU nodes, or after a vLLM kill/restart (Step 13), LMCache fetches the durable KV blocks directly from <strong>Tier 3 DDN Infinia S3</strong> via <span className="font-mono">S3 GET</span>.
+                            </p>
+                          </>
                         ) : (
-                          <p>
-                            <strong className="text-emerald-800">KV PREFIX HIT · Context Reused:</strong> Even though your follow-up question is new, decoder-only LLMs use <em>causal (left-to-right) attention</em> — so the leading document + prior conversation prefix produces bit-for-bit identical KV tensors. <strong>vLLM + LMCache</strong> reuses those cached prefix chunks and only computes GPU prefill for the newly appended tokens.
-                          </p>
+                          <>
+                            <p>
+                              <strong className="text-emerald-800">KV PREFIX HIT · Context Reused:</strong> Even though your follow-up question is new, decoder-only LLMs use <em>causal (left-to-right) attention</em> — so the leading document + prior conversation prefix produces bit-for-bit identical KV tensors. <strong>vLLM + LMCache</strong> reuses those cached prefix chunks and only computes GPU prefill for the newly appended tokens.
+                            </p>
+                            <p className="text-slate-600">
+                              <strong className="text-slate-800">3-Tier KV Hierarchy:</strong> Immediate follow-ups on the same GPU hit <strong>Tier 1 GPU HBM / Tier 2 CPU RAM</strong> first, while <strong>Tier 3 DDN Infinia S3</strong> holds the durable shared KV copy for evicted sessions, multi-node serving, and GPU restart recovery.
+                            </p>
+                          </>
                         )}
                       </div>
                     )}
