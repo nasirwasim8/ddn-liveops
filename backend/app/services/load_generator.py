@@ -124,6 +124,8 @@ class TenantWorkloadWorker:
         self._session_counter = 0
         self._recent_sessions: List[int] = []
         self.recent_requests: List[Dict[str, Any]] = []
+        self._last_gc_ts: float = 0.0
+        self._gc_lock = threading.Lock()
 
     def start(
         self,
@@ -404,17 +406,36 @@ class TenantWorkloadWorker:
         model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
         url = f"http://127.0.0.1:{port}/v1/chat/completions"
 
-        # Bounded session pool prevents unbounded bucket growth on a 500 GB lab Infinia VM:
-        # grows up to max_sessions (~1-10 GB depending on profile), then reuses sessions for steady-state KV hits.
+        # Sliding-window session pool:
+        # - During warm-up (< max_sessions): 55% new sessions to build a realistic KV footprint quickly.
+        # - At steady state (>= max_sessions): 25% brand-new sessions (evicting oldest from hot pool)
+        #   so fresh KV blocks continuously land in Infinia 24/7 while ~75% still hit cached sessions.
+        # - Background LRU janitor keeps KV objects strictly within a 12-15 GB soft cap.
         max_sessions = PROMPT_PROFILES.get(self.prompt_profile, PROMPT_PROFILES["medium"])["max_sessions"]
         if len(self._recent_sessions) < max_sessions and (not self._recent_sessions or random.random() < 0.55):
             self._session_counter += 1
             sid = self._session_counter
             self._recent_sessions.append(sid)
             cache_status = "kv_miss_prefill"
+        elif len(self._recent_sessions) >= max_sessions and random.random() < 0.25:
+            self._session_counter += 1
+            sid = self._session_counter
+            self._recent_sessions.append(sid)
+            self._recent_sessions.pop(0)
+            cache_status = "kv_miss_prefill"
         else:
             sid = random.choice(self._recent_sessions)
             cache_status = "kv_hit_reuse"
+
+        # Trigger non-blocking soft LRU KV-block cap check (15 GB -> 12 GB) every 90s
+        now_ts = time.time()
+        if now_ts - self._last_gc_ts >= 90.0:
+            self._last_gc_ts = now_ts
+            threading.Thread(
+                target=self._evict_old_kv_blocks_if_needed,
+                name=f"liveops-kv-gc-{self.tenant_key}",
+                daemon=True,
+            ).start()
         prompt = _build_realistic_prompt(sid, self.prompt_profile)
 
         t0 = time.perf_counter()
@@ -498,6 +519,58 @@ class TenantWorkloadWorker:
             "cache_status": cache_status,
             "session_id": sid,
         }
+
+    def _evict_old_kv_blocks_if_needed(
+        self,
+        high_water_bytes: int = 15 * 1024 * 1024 * 1024,
+        low_water_bytes: int = 12 * 1024 * 1024 * 1024,
+    ) -> None:
+        """Non-blocking LRU janitor: keeps KV tensor objects in the tenant bucket bounded to 12-15 GB.
+        Never touches checkpoints/ or versioning-test/ objects."""
+        if not self._gc_lock.acquire(blocking=False):
+            return
+        try:
+            cfg = load_config()
+            if cfg.get("mode") != "live":
+                return
+            tcfg = get_tenant_config(self.tenant_key)
+            bucket = tcfg.get("bucket")
+            if not bucket or not tcfg.get("access_key"):
+                return
+            s3 = get_s3_client(self.tenant_key)
+            paginator = s3.get_paginator("list_objects_v2")
+            kv_objs: List[Dict[str, Any]] = []
+            total_kv_bytes = 0
+            for page in paginator.paginate(Bucket=bucket):
+                for obj in page.get("Contents", []):
+                    key = obj.get("Key", "")
+                    if key.startswith(("checkpoints/", "versioning-test/", "liveops-probe/")):
+                        continue
+                    if "@bfloat16" not in key and "@float16" not in key:
+                        continue
+                    size = int(obj.get("Size", 0))
+                    kv_objs.append({"Key": key, "Size": size, "LastModified": obj.get("LastModified")})
+                    total_kv_bytes += size
+
+            if total_kv_bytes <= high_water_bytes:
+                return
+
+            kv_objs.sort(key=lambda o: o["LastModified"].timestamp() if o.get("LastModified") else 0.0)
+            to_delete: List[Dict[str, str]] = []
+            for obj in kv_objs:
+                if total_kv_bytes <= low_water_bytes:
+                    break
+                to_delete.append({"Key": obj["Key"]})
+                total_kv_bytes -= obj["Size"]
+
+            for i in range(0, len(to_delete), 500):
+                batch = to_delete[i : i + 500]
+                if batch:
+                    s3.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True})
+        except Exception:
+            pass
+        finally:
+            self._gc_lock.release()
 
 
 class LoadGeneratorManager:
