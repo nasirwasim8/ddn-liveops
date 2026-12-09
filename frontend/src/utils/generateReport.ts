@@ -168,6 +168,7 @@ export function openValidationReport(data: any): void {
   const vllmA = env.vllm_a || {};
   const events: any[] = data.events || [];
   const checkpoints: any[] = data.checkpoints || [];
+  const versioningEvents = events.filter((e) => e.category === 'versioning');
   const generatedDate = new Date((data.generated_at || Date.now() / 1000) * 1000).toLocaleString();
 
   const hasCat = (cat: string) => events.some((e) => e.category === cat);
@@ -684,6 +685,37 @@ export function openValidationReport(data: any): void {
                 <td class="mono">${esc(ck.flush_ms)} ms</td>
                 <td class="mono">${esc(ck.restored_ttft_ms)} ms</td>
                 <td class="mono" style="font-weight:700;color:#059669">${(Number(ck.total_rto_ms || 0) / 1000).toFixed(2)} s</td>
+              </tr>`
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>`
+        : ''
+    }
+
+    ${
+      versioningEvents.length > 0
+        ? `
+    <div class="section">
+      <div class="section-title">Native S3 Object Versioning &amp; Rollback Proofs</div>
+      <div class="chart-box" style="padding:12px 16px;">
+        <table>
+          <thead>
+            <tr><th>Time</th><th>Operation</th><th>Duration</th><th>Status</th></tr>
+          </thead>
+          <tbody>
+            ${[...versioningEvents]
+              .reverse()
+              .slice(0, 6)
+              .map(
+                (ve) => `
+              <tr>
+                <td class="mono">${esc(fmtTime(ve.ts))}</td>
+                <td>${esc(ve.label)}</td>
+                <td class="mono">${esc(ve.duration_ms || 0)} ms</td>
+                <td style="font-weight:700;color:${ve.status === 'failed' ? '#B91C1C' : '#059669'}">${esc(String(ve.status || 'success').toUpperCase())}</td>
               </tr>`
               )
               .join('')}

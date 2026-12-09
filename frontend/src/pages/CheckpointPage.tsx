@@ -26,6 +26,7 @@ export default function CheckpointPage() {
   const [step2Res, setStep2Res] = useState<any>(null);
   const [step3Res, setStep3Res] = useState<any>(null);
   const [verResult, setVerResult] = useState<any>(null);
+  const [activeMetricHelp, setActiveMetricHelp] = useState<'flush' | 'restore' | 'rto' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -380,8 +381,30 @@ export default function CheckpointPage() {
       </div>
 
       {/* History */}
-      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
-        <h2 className="mb-3 text-base font-semibold text-slate-900">Checkpoint & Restore History</h2>
+      <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-slate-900">Checkpoint & Restore History</h2>
+          <span className="text-xs text-slate-400">Click any ⓘ icon for metric definition</span>
+        </div>
+        {activeMetricHelp && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50/80 px-3.5 py-2.5 text-xs leading-relaxed text-slate-700">
+            {activeMetricHelp === 'flush' && (
+              <p>
+                <strong className="text-blue-800">Flush:</strong> Time to index all persisted <span className="font-mono">BFLOAT16</span> KV-cache blocks inside <span className="font-mono">liveops-kv-a</span> and write the checkpoint manifest (<span className="font-mono">manifest.json</span>) to DDN Infinia S3.
+              </p>
+            )}
+            {activeMetricHelp === 'restore' && (
+              <p>
+                <strong className="text-blue-800">Restore / TTFT:</strong> First-token latency immediately after vLLM restarts as <strong>LMCache</strong> retrieves surviving KV-cache blocks from DDN Infinia S3 instead of recomputing cold GPU prefill.
+              </p>
+            )}
+            {activeMetricHelp === 'rto' && (
+              <p>
+                <strong className="text-blue-800">Total RTO (Recovery Time Objective):</strong> End-to-end recovery time = <strong>Stop/Kill vLLM</strong> + <strong>Reload model weights into GPU VRAM</strong> + <strong>First restored token from Infinia S3</strong>.
+              </p>
+            )}
+          </div>
+        )}
         {runs.length === 0 ? (
           <p className="text-sm text-slate-500">No checkpoint/restore runs recorded yet.</p>
         ) : (
@@ -393,28 +416,31 @@ export default function CheckpointPage() {
                   <th className="py-2.5 pr-4">Mode</th>
                   <th className="py-2.5 pr-4">Checkpoint File (in liveops-kv-a)</th>
                   <th className="py-2.5 pr-4">
-                    <span
-                      className="inline-flex items-center gap-1 cursor-help"
-                      title="Flush: Time to index all persisted KV-cache blocks in liveops-kv-a and write the checkpoint manifest (manifest.json) to Infinia S3."
+                    <button
+                      type="button"
+                      onClick={() => setActiveMetricHelp((p) => (p === 'flush' ? null : 'flush'))}
+                      className="inline-flex items-center gap-1 uppercase hover:text-blue-700 cursor-pointer"
                     >
                       Flush <Info className="h-3.5 w-3.5 text-blue-500" />
-                    </span>
+                    </button>
                   </th>
                   <th className="py-2.5 pr-4">
-                    <span
-                      className="inline-flex items-center gap-1 cursor-help"
-                      title="Restore / TTFT: First-token latency after restart as LMCache restores surviving KV-cache blocks from Infinia S3 (instead of cold prefill)."
+                    <button
+                      type="button"
+                      onClick={() => setActiveMetricHelp((p) => (p === 'restore' ? null : 'restore'))}
+                      className="inline-flex items-center gap-1 uppercase hover:text-blue-700 cursor-pointer"
                     >
                       Restore / TTFT <Info className="h-3.5 w-3.5 text-blue-500" />
-                    </span>
+                    </button>
                   </th>
                   <th className="py-2.5">
-                    <span
-                      className="inline-flex items-center gap-1 cursor-help"
-                      title="Total RTO (Recovery Time Objective): Full end-to-end recovery time = Stop vLLM + Reload model into GPU VRAM + First restored token from Infinia S3."
+                    <button
+                      type="button"
+                      onClick={() => setActiveMetricHelp((p) => (p === 'rto' ? null : 'rto'))}
+                      className="inline-flex items-center gap-1 uppercase hover:text-blue-700 cursor-pointer"
                     >
                       Total RTO <Info className="h-3.5 w-3.5 text-blue-500" />
-                    </span>
+                    </button>
                   </th>
                 </tr>
               </thead>

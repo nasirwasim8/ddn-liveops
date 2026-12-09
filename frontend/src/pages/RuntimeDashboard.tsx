@@ -153,8 +153,8 @@ export default function RuntimeDashboard() {
   if (chartData.length >= 2) {
     const minTs = chartData[0].ts;
     const maxTs = chartData[chartData.length - 1].ts;
-    const minSpacing = Math.max(5, (maxTs - minTs) * 0.045);
-    const prioritySpacing = Math.max(3, (maxTs - minTs) * 0.02);
+    const minSpacing = Math.max(5, (maxTs - minTs) * 0.055);
+    const prioritySpacing = Math.max(5, (maxTs - minTs) * 0.045);
     for (const ev of events) {
       if (ev.ts < minTs || ev.ts > maxTs) continue;
       const last = visibleMarkers[visibleMarkers.length - 1];

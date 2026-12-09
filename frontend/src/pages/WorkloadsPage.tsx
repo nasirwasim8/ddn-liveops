@@ -31,7 +31,14 @@ export default function WorkloadsPage() {
 
   const load = async () => {
     try {
-      setData(await api.getWorkloads());
+      const res = await api.getWorkloads();
+      setData(res);
+      const runningModel = res?.vllm?.tenant_a?.model;
+      const vStatus = res?.vllm?.tenant_a?.status;
+      if (runningModel && (vStatus === 'running' || vStatus === 'starting')) {
+        const match = (res?.models || []).find((m: any) => m.served_name === runningModel);
+        if (match?.path) setSelectedModelPath(match.path);
+      }
     } catch {
       // ignore
     }
