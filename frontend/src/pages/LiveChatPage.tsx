@@ -376,7 +376,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
             <Sparkles className="h-3.5 w-3.5 text-blue-600" />
-            <span>1-Click Guided Demo Scenarios (Zero Typing Required)</span>
+            <span>1-Click Guided Demo Scenarios · OR Type General Query</span>
           </div>
           <span className="font-mono text-[11px] text-slate-400">
             Active Doc Session #{sessionSeed} · Bucket: liveops-kv-a
