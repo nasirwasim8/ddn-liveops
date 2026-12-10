@@ -17,24 +17,50 @@ import { api, CheckpointRun, formatTime } from '../api/client';
 
 type RecoveryMode = 'real' | 'fast';
 
+const CKPT_STORAGE_KEY = 'liveops_checkpoint_state_v1';
+
+function loadSavedCkptState() {
+  try {
+    const raw = sessionStorage.getItem(CKPT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function CheckpointPage() {
-  const [mode, setMode] = useState<RecoveryMode>('real');
+  const saved = loadSavedCkptState();
+  const [mode, setMode] = useState<RecoveryMode>(saved?.mode || 'real');
   const [runs, setRuns] = useState<CheckpointRun[]>([]);
   const [disclaimer, setDisclaimer] = useState('');
-  const [latest, setLatest] = useState<any>(null);
-  const [step1Res, setStep1Res] = useState<any>(null);
-  const [step2Res, setStep2Res] = useState<any>(null);
-  const [step3Res, setStep3Res] = useState<any>(null);
-  const [verResult, setVerResult] = useState<any>(null);
+  const [activeModel, setActiveModel] = useState<string>(saved?.activeModel || '');
+  const [latest, setLatest] = useState<any>(saved?.latest || null);
+  const [step1Res, setStep1Res] = useState<any>(saved?.step1Res || null);
+  const [step2Res, setStep2Res] = useState<any>(saved?.step2Res || null);
+  const [step3Res, setStep3Res] = useState<any>(saved?.step3Res || null);
+  const [verResult, setVerResult] = useState<any>(saved?.verResult || null);
   const [activeMetricHelp, setActiveMetricHelp] = useState<'flush' | 'restore' | 'rto' | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        CKPT_STORAGE_KEY,
+        JSON.stringify({ mode, activeModel, latest, step1Res, step2Res, step3Res, verResult })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [mode, activeModel, latest, step1Res, step2Res, step3Res, verResult]);
+
   const load = async () => {
     try {
-      const res = await api.getCheckpoints();
+      const [res, h] = await Promise.all([api.getCheckpoints(), api.getHealth()]);
       setRuns(res.runs);
       setDisclaimer(res.disclaimer);
+      const m = h?.vllm?.tenant_a?.model;
+      if (m) setActiveModel(m);
     } catch {
       // ignore
     }
@@ -176,9 +202,24 @@ export default function CheckpointPage() {
                 <Cpu className="h-5 w-5 text-blue-600" />
                 <h2 className="text-base font-semibold text-slate-900">1. Real GPU vLLM Kill & Restore (3-Step)</h2>
               </div>
-              <span className="rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
-                ~60s Live GPU
-              </span>
+              <div className="flex items-center gap-2">
+                {(step1Res || step2Res || step3Res) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep1Res(null);
+                      setStep2Res(null);
+                      setStep3Res(null);
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Clear Steps
+                  </button>
+                )}
+                <span className="rounded-md bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                  ~60s Live GPU
+                </span>
+              </div>
             </div>
             <p className="text-xs text-slate-500">
               Executes a genuine GPU server crash & recovery: indexes all persisted KV blocks in <span className="font-mono text-blue-700">liveops-kv-a</span>, terminates real <span className="font-mono">vLLM (:11010)</span> (wiping GPU VRAM), then restarts vLLM and times real KV restore from Infinia S3.
@@ -235,7 +276,9 @@ export default function CheckpointPage() {
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="text-xs font-semibold text-slate-900">Step 3 · Restart vLLM & Restore from Infinia</div>
-                  <div className="text-[11px] text-slate-500">Reloads Llama-3.1-8B (~45–60s) & measures real restored TTFT</div>
+                  <div className="text-[11px] text-slate-500">
+                    Reloads <span className="font-mono font-medium text-slate-700">{activeModel || 'active model'}</span> (~30–60s) &amp; measures real restored TTFT
+                  </div>
                 </div>
                 <button
                   disabled={busy !== null}
