@@ -107,39 +107,50 @@ def list_explorer_objects(
 
     try:
         s3 = get_s3_client(tenant_key)
-        kwargs = {"Bucket": bucket, "MaxKeys": max_keys}
+        page_kwargs = {"Bucket": bucket}
         if prefix:
-            kwargs["Prefix"] = prefix
+            page_kwargs["Prefix"] = prefix
         objs = []
         total_bytes = 0
+        max_total = 5000
         if show_versions:
-            resp = s3.list_object_versions(**kwargs)
-            for item in resp.get("Versions", []):
-                sz = int(item.get("Size", 0))
-                total_bytes += sz
-                objs.append(
-                    {
-                        "key": item["Key"],
-                        "version_id": item.get("VersionId", ""),
-                        "is_latest": bool(item.get("IsLatest", False)),
-                        "size": sz,
-                        "etag": (item.get("ETag") or "").strip('"'),
-                        "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
-                    }
-                )
+            paginator = s3.get_paginator("list_object_versions")
+            for page in paginator.paginate(**page_kwargs):
+                for item in page.get("Versions", []):
+                    sz = int(item.get("Size", 0))
+                    total_bytes += sz
+                    objs.append(
+                        {
+                            "key": item["Key"],
+                            "version_id": item.get("VersionId", ""),
+                            "is_latest": bool(item.get("IsLatest", False)),
+                            "size": sz,
+                            "etag": (item.get("ETag") or "").strip('"'),
+                            "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
+                        }
+                    )
+                    if len(objs) >= max_total:
+                        break
+                if len(objs) >= max_total:
+                    break
         else:
-            resp = s3.list_objects_v2(**kwargs)
-            for item in resp.get("Contents", []):
-                sz = int(item.get("Size", 0))
-                total_bytes += sz
-                objs.append(
-                    {
-                        "key": item["Key"],
-                        "size": sz,
-                        "etag": (item.get("ETag") or "").strip('"'),
-                        "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
-                    }
-                )
+            paginator = s3.get_paginator("list_objects_v2")
+            for page in paginator.paginate(**page_kwargs):
+                for item in page.get("Contents", []):
+                    sz = int(item.get("Size", 0))
+                    total_bytes += sz
+                    objs.append(
+                        {
+                            "key": item["Key"],
+                            "size": sz,
+                            "etag": (item.get("ETag") or "").strip('"'),
+                            "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
+                        }
+                    )
+                    if len(objs) >= max_total:
+                        break
+                if len(objs) >= max_total:
+                    break
         # Most recent first; for versioned views keep numeric VersionId ordering (v10 > v9 > v2 > v1)
         def _ver_sort_key(x):
             vid = str(x.get("version_id") or "")
