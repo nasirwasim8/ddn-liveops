@@ -40,6 +40,16 @@ export default function WorkloadsPage() {
         const match = (res?.models || []).find((m: any) => m.served_name === runningModel);
         if (match?.path) setSelectedModelPath(match.path);
       }
+      const wA = res?.workers?.tenant_a;
+      if (wA?.running && wA?.workload_mode) {
+        setModeA(wA.workload_mode);
+        if (wA.prompt_profile) setProfileA(wA.prompt_profile);
+      }
+      const wB = res?.workers?.tenant_b;
+      if (wB?.running && wB?.workload_mode) {
+        setModeB(wB.workload_mode);
+        if (wB.prompt_profile) setProfileB(wB.prompt_profile);
+      }
     } catch {
       // ignore
     }
