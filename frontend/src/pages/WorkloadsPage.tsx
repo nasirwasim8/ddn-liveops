@@ -453,7 +453,11 @@ export default function WorkloadsPage() {
               {slot === 'tenant_a' && worker?.recent_requests?.length > 0 && (
                 <div className="mt-3.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
-                    <span>Live Inference Activity ({worker.active_sessions || 0} active simulated user sessions)</span>
+                    <span>
+                      {worker.workload_mode === 'agentic_trace_replay'
+                        ? `Live Trace Replay Activity (4 concurrent agents · ${worker.total_ops || 0} turns completed)`
+                        : `Live Inference Activity (${worker.active_sessions || 0} active simulated user sessions)`}
+                    </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="font-mono text-[10px] text-slate-400">Every ~3s</span>
                       <button
