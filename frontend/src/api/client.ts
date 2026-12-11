@@ -191,12 +191,15 @@ export const api = {
 
   getTagsStatus: () => req<any>('/tags/status'),
   seedTaggedAssets: () => req<any>('/tags/seed', { method: 'POST' }),
+  uploadCleanSample: (kind: 'image' | 'document' | 'video') =>
+    req<any>('/tags/sample', { method: 'POST', body: JSON.stringify({ kind }) }),
   uploadTaggedFile: (payload: {
     filename: string;
     content_base64: string;
     content_type?: string;
-    initial_ddn_tags?: number;
   }) => req<any>('/tags/upload', { method: 'POST', body: JSON.stringify(payload) }),
+  compareWriteTags: (key: string, count: number) =>
+    req<any>('/tags/compare-write', { method: 'POST', body: JSON.stringify({ key, count }) }),
   inspectObjectTags: (key: string, prefix = '') =>
     req<any>(
       `/tags/inspect?key=${encodeURIComponent(key)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`

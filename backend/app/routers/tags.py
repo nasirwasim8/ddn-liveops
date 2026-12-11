@@ -279,13 +279,11 @@ class UploadTaggedFileRequest(BaseModel):
     filename: str
     content_base64: str
     content_type: str = "application/octet-stream"
-    initial_ddn_tags: int = 50
-    category: str = "custom"
 
 
 @router.post("/tags/upload")
 def upload_tagged_file(req: UploadTaggedFileRequest):
-    """Upload any customer Image, Document, or Video to 'liveops-tags-demo' and attach unlimited ddn: tags live."""
+    """Upload any customer Image, Document, or Video clean (0 tags) to 'liveops-tags-demo'."""
     safe_name = req.filename.strip().replace("\\", "/").split("/")[-1]
     if not safe_name:
         raise HTTPException(status_code=400, detail="Filename is required.")
@@ -299,38 +297,186 @@ def upload_tagged_file(req: UploadTaggedFileRequest):
     key = f"uploads/{safe_name}"
     asset_type = _infer_asset_type(safe_name)
 
-    s3.put_object(Bucket=TAGS_BUCKET, Key=key, Body=raw_bytes, ContentType=req.content_type)
-
-    n_tags = max(1, min(500, int(req.initial_ddn_tags)))
-    prefix = "cv" if asset_type == "Image" else ("video" if asset_type == "Video" else "nlp")
-    tags = [
-        {"Key": "Environment", "Value": "Production"},
-        {"Key": "AssetType", "Value": asset_type},
-        {"Key": "ddn:governance.pii", "Value": "false"},
-        {"Key": "ddn:lineage.source", "Value": "live-customer-upload"},
-        {"Key": f"ddn:{prefix}.filename", "Value": safe_name[:120]},
-    ]
-    for i in range(1, max(1, n_tags - 2)):
-        tags.append({"Key": f"ddn:{prefix}.attr_{i:03d}", "Value": f"verified_{i:03d}"})
-
     t0 = time.perf_counter()
-    s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=key, Tagging={"TagSet": tags})
+    s3.put_object(Bucket=TAGS_BUCKET, Key=key, Body=raw_bytes, ContentType=req.content_type)
     put_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-    metrics_store.record_event(
-        category="admin",
-        label=f"Unlimited Tags: Uploaded '{safe_name}' with {len(tags)} tags in {TAGS_BUCKET}",
-        tenant="tenant_a",
-        duration_ms=put_ms,
-    )
     return {
         "status": "uploaded",
         "bucket": TAGS_BUCKET,
         "key": key,
         "asset_type": asset_type,
         "size": len(raw_bytes),
-        "tags_written": len(tags),
+        "tags_written": 0,
         "put_ms": put_ms,
+    }
+
+
+class SeedSampleRequest(BaseModel):
+    kind: str = "document"  # "image" | "document" | "video"
+
+
+@router.post("/tags/sample")
+def upload_clean_sample(req: SeedSampleRequest):
+    """Upload a single clean (0-tag) sample Image, Document, or Video to 'liveops-tags-demo'."""
+    s3 = get_s3_client("tenant_a")
+    _ensure_tags_bucket(s3)
+    kind = req.kind.lower().strip()
+    assets = {a["asset_type"].lower(): a for a in _build_seed_assets()}
+    asset = assets.get(kind) or assets["document"]
+
+    t0 = time.perf_counter()
+    s3.put_object(
+        Bucket=TAGS_BUCKET,
+        Key=asset["key"],
+        Body=asset["body"],
+        ContentType=asset["content_type"],
+    )
+    put_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    return {
+        "status": "uploaded",
+        "bucket": TAGS_BUCKET,
+        "key": asset["key"],
+        "asset_type": asset["asset_type"],
+        "size": len(asset["body"]),
+        "put_ms": put_ms,
+    }
+
+
+def _build_domain_tag_pairs(asset_type: str, count: int) -> List[tuple]:
+    """Generate N realistic (key_without_prefix, value) pairs tailored to Image, Document, or Video."""
+    if asset_type == "Image":
+        base = [
+            ("cv.scene", "highway-night-rain"),
+            ("cv.weather", "rain"),
+            ("cv.object.pedestrian", "0.98"),
+            ("cv.object.vehicle_count", "14"),
+            ("cv.resolution", "3840x2160"),
+            ("sensor.lidar_frame", "18422"),
+            ("sensor.camera_id", "front-wide-01"),
+            ("dataset.name", "av-perception-v4"),
+            ("dataset.split", "train"),
+            ("governance.pii", "false"),
+            ("governance.faces_blurred", "true"),
+            ("lineage.pipeline", "infinia-cv-ingest-v2"),
+        ]
+        pfx = "cv.bbox_"
+        val_pfx = "car_conf_0."
+    elif asset_type == "Video":
+        base = [
+            ("video.camera", "factory-bay-04"),
+            ("video.fps", "60"),
+            ("video.codec", "h265-hevc"),
+            ("video.duration_sec", "120"),
+            ("video.event.anomaly", "true"),
+            ("video.event.type", "surface-defect"),
+            ("video.event.confidence", "0.96"),
+            ("video.shift", "shift-b"),
+            ("governance.pii", "false"),
+            ("governance.retention", "365-days"),
+            ("lineage.site", "austin-fab-01"),
+            ("lineage.model", "yolov9-industrial"),
+        ]
+        pfx = "video.frame_"
+        val_pfx = "status_ok_"
+    else:
+        base = [
+            ("nlp.doc_type", "financial-risk-filing"),
+            ("nlp.language", "en-US"),
+            ("nlp.entity.org", "DDN"),
+            ("nlp.sentiment", "neutral-compliant"),
+            ("rag.chunk_count", "48"),
+            ("rag.embedder", "e5-large-v2"),
+            ("rag.index_status", "indexed"),
+            ("governance.pii", "false"),
+            ("governance.classification", "confidential"),
+            ("governance.retention", "7-years"),
+            ("lineage.owner", "ai-risk-engineering"),
+            ("model.target", "Qwen3-8B"),
+        ]
+        pfx = "nlp.topic_"
+        val_pfx = "risk_factor_"
+
+    pairs = list(base[:count])
+    idx = 1
+    while len(pairs) < count:
+        pairs.append((f"{pfx}{idx:03d}", f"{val_pfx}{idx:03d}"))
+        idx += 1
+    return pairs
+
+
+class CompareWriteRequest(BaseModel):
+    key: str
+    count: int = 100
+
+
+@router.post("/tags/compare-write")
+def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
+    """Live Head-to-Head Showdown: attempt writing N tags via Standard AWS S3 (no prefix) vs DDN Infinia ('ddn:' prefix)."""
+    s3 = get_s3_client("tenant_a")
+    n = max(1, min(500, int(req.count)))
+    asset_type = _infer_asset_type(req.key)
+    pairs = _build_domain_tag_pairs(asset_type, n)
+
+    # 1. Standard AWS S3 PutObjectTagging (NO prefix -> subject to AWS 10-tag ceiling)
+    aws_tagset = [{"Key": k, "Value": v} for k, v in pairs]
+    t0 = time.perf_counter()
+    try:
+        s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=req.key, Tagging={"TagSet": aws_tagset})
+        aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        aws_result = {
+            "status": "passed",
+            "http_status": 200,
+            "tags_attempted": n,
+            "tags_written": n,
+            "latency_ms": aws_ms,
+            "message": f"Accepted {n} AWS-compliant tags (within the 10-tag AWS S3 limit).",
+        }
+    except ClientError as exc:
+        aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        err = exc.response.get("Error", {})
+        http_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 400)
+        aws_result = {
+            "status": "rejected",
+            "http_status": http_code,
+            "tags_attempted": n,
+            "tags_written": 0,
+            "latency_ms": aws_ms,
+            "error_code": err.get("Code", "BadRequest"),
+            "message": err.get("Message", str(exc)),
+        }
+
+    # 2. DDN Infinia 2.5.1 Unlimited PutObjectTagging ('ddn:' prefix -> unlimited!)
+    ddn_tagset = [{"Key": f"ddn:{k}", "Value": v} for k, v in pairs]
+    t1 = time.perf_counter()
+    s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=req.key, Tagging={"TagSet": ddn_tagset})
+    ddn_put_ms = round((time.perf_counter() - t1) * 1000.0, 2)
+    verified = _get_tags_with_headers(s3, TAGS_BUCKET, req.key, unlimited=True)
+    ddn_only_count = len([t for t in verified["tags"] if t["Key"].startswith("ddn:")])
+
+    ddn_result = {
+        "status": "passed",
+        "http_status": 200,
+        "tags_attempted": n,
+        "tags_written": n,
+        "verified_ddn_tags": ddn_only_count,
+        "put_ms": ddn_put_ms,
+        "get_ms": verified["latency_ms"],
+        "message": f"Stored {n} ddn: tags in {ddn_put_ms} ms — verified {ddn_only_count} unlimited tags via x-ddn-tagging-unlimited: true.",
+    }
+
+    metrics_store.record_event(
+        category="admin",
+        label=f"Tags Showdown ({n} tags on {req.key.split('/')[-1]}): AWS {aws_result['status'].upper()} vs Infinia PASS ({ddn_put_ms} ms)",
+        tenant="tenant_a",
+        duration_ms=ddn_put_ms,
+    )
+    return {
+        "bucket": TAGS_BUCKET,
+        "key": req.key,
+        "count": n,
+        "aws": aws_result,
+        "ddn": ddn_result,
     }
 
 
