@@ -453,10 +453,10 @@ export default function UnlimitedTagsPage() {
                     key={cnt}
                     type="button"
                     onClick={() => setCompareCount(cnt)}
-                    className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${
+                    className={`min-w-[74px] rounded-lg border px-2.5 py-1 text-center text-xs font-semibold tabular-nums transition ${
                       compareCount === cnt
-                        ? 'bg-white text-blue-700 shadow-2xs border border-slate-200/80'
-                        : 'text-slate-600 hover:text-slate-900'
+                        ? 'bg-white text-blue-700 shadow-2xs border-slate-200/80'
+                        : 'border-transparent text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     {cnt} Tags
@@ -467,9 +467,9 @@ export default function UnlimitedTagsPage() {
                 type="button"
                 disabled={busy !== null}
                 onClick={handleCompareWrite}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 transition"
+                className="inline-flex min-w-[215px] items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold tabular-nums text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 transition"
               >
-                <Play className="h-3.5 w-3.5" />
+                <Play className="h-3.5 w-3.5 shrink-0" />
                 {busy === 'compare'
                   ? `Writing ${compareCount} Tags...`
                   : `Apply ${compareCount} Tags to Both`}
