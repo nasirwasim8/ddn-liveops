@@ -724,7 +724,7 @@ export default function InfiniaExplorerPage() {
                 {/* DDN Unlimited Tags */}
                 <div>
                   <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
-                    DDN Infinia 2.5.1 Unlimited Tags ({tagModal.data.ddn_count})
+                    DDN Infinia Unlimited Tags ({tagModal.data.ddn_count})
                   </div>
                   {tagModal.data.ddn_tags?.length ? (
                     <div className="max-h-72 overflow-y-auto rounded-xl border border-blue-100 bg-blue-50/40 p-3 flex flex-wrap gap-1.5">

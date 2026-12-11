@@ -59,7 +59,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'STORAGE & RECOVERY',
     items: [
       { id: 'explorer', label: 'Infinia Explorer', icon: HardDrive },
-      { id: 'tags', label: 'Unlimited Tags (2.5.1)', icon: Tag },
+      { id: 'tags', label: 'Unlimited Tags', icon: Tag },
       { id: 'checkpoint', label: 'App Checkpoint & Restore', icon: RotateCcw },
       { id: 'reset', label: 'Reset & Config', icon: RefreshCw },
     ],

@@ -280,7 +280,7 @@ export default function UnlimitedTagsPage() {
                 Unlimited Object Tags
               </h1>
               <span className="rounded-md border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-xs font-semibold text-blue-700">
-                Infinia 2.5.1 · liveops-tags-demo
+                Infinia · liveops-tags-demo
               </span>
             </div>
             <p className="text-sm text-slate-500">
@@ -441,7 +441,7 @@ export default function UnlimitedTagsPage() {
                   <span className="font-mono text-blue-700">{selectedKey.split('/').pop()}</span>
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Sends the exact same tags to Standard AWS S3 API (left) and DDN Infinia 2.5.1 Unlimited API (right).
+                  Sends the exact same tags to Standard AWS S3 API (left) and DDN Infinia Unlimited API (right).
                 </p>
               </div>
             </div>
@@ -571,11 +571,11 @@ export default function UnlimitedTagsPage() {
               </div>
             </div>
 
-            {/* RIGHT CARD: DDN Infinia 2.5.1 Unlimited Tags */}
+            {/* RIGHT CARD: DDN Infinia Unlimited Tags */}
             <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 space-y-3 flex flex-col">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="text-sm font-bold text-blue-950">DDN Infinia 2.5.1 Unlimited Tags</div>
+                  <div className="text-sm font-bold text-blue-950">DDN Infinia Unlimited Tags</div>
                   <div className="text-[11px] text-slate-600">
                     Same S3 API with <span className="font-mono text-blue-700">ddn:</span> prefix · no tag limit
                   </div>
