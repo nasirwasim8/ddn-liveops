@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { FolderPlus, History, ListChecks, ShieldAlert, Sliders, Terminal, Trash2, UserCheck } from 'lucide-react';
+import { Database, FolderPlus, History, ListChecks, ShieldAlert, Sliders, Terminal, Trash2, UserCheck } from 'lucide-react';
 import { api } from '../api/client';
 
 const ADMIN_OPS = [
   { id: 'create_bucket', label: 'Create Temp Bucket', desc: 'Creates a new bucket under active I/O load', icon: FolderPlus },
   { id: 'delete_bucket', label: 'Delete Temp Bucket', desc: 'Deletes a temporary admin bucket', icon: Trash2 },
+  { id: 'list_buckets', label: 'List S3 Buckets', desc: 'Lists tenant S3 buckets & usage via redcli s3 bucket list', icon: Database },
   { id: 'create_user', label: 'Create Tenant User', desc: 'Adds a new tenant user via Infinia redcli', icon: UserCheck },
   { id: 'enable_versioning', label: 'Enable & Verify Versioning', desc: 'Enables and verifies S3 bucket versioning (supported in Infinia 2.5)', icon: History },
   { id: 'list_tenants', label: 'Query Cluster Tenants', desc: 'Queries /redapi/v1 management API under load', icon: ListChecks },

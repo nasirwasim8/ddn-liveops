@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from app.core.config import ensure_bucket, get_s3_client, get_tenant_config, load_config
-from app.core.infinia_mgmt import get_first_cluster, mgmt_request, redcli_user_add
+from app.core.infinia_mgmt import get_first_cluster, mgmt_request, redcli_user_add, ssh_exec, strip_ansi
 from app.core.metrics_store import metrics_store
 
 router = APIRouter()
@@ -100,6 +100,23 @@ def run_admin_operation(req: AdminOpRequest):
                 names = [t.get("name", t) if isinstance(t, dict) else str(t) for t in (raw if isinstance(raw, list) else raw.keys())]
                 detail = f"Listed {len(names)} tenants on cluster '{cluster}'"
                 cli_output = f"HTTP {r.status_code} OK · Cluster '{cluster}' tenants ({len(names)}): {', '.join(names)}"
+            elif op == "list_buckets":
+                tname = tcfg.get("name", "red")
+                stname = tcfg.get("subtenant") or tname
+                s3_user = tcfg.get("s3_user") or ("s3user" if tname == "red" else "admin")
+                cmd = f"redcli s3 bucket list -t {tname} -s {stname} -u {s3_user}"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=20)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli s3 bucket list failed (rc={rc}): {cleaned[:240]}")
+                # Count bucket rows in tabular output (excluding header row)
+                data_rows = [
+                    ln for ln in cleaned.splitlines()
+                    if ln.strip().startswith("|") and "NAME" not in ln and "OWNER" not in ln
+                ]
+                detail = f"Listed {len(data_rows)} S3 bucket(s) in {tname}/{stname} (user: {s3_user})"
+                cli_output = cleaned
             else:
                 raise HTTPException(status_code=400, detail=f"Unsupported admin operation: {op}")
 
