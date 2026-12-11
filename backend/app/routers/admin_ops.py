@@ -102,8 +102,8 @@ def run_admin_operation(req: AdminOpRequest):
                 cli_output = f"HTTP {r.status_code} OK · Cluster '{cluster}' tenants ({len(names)}): {', '.join(names)}"
             elif op == "list_buckets":
                 tname = tcfg.get("name", "red")
-                stname = tcfg.get("subtenant") or tname
-                s3_user = tcfg.get("s3_user") or ("s3user" if tname == "red" else "admin")
+                stname = "red" if tname == "red" else (tcfg.get("subtenant") or tname)
+                s3_user = "s3user" if tname == "red" else (tcfg.get("s3_user") or "admin")
                 cmd = f"redcli s3 bucket list -t {tname} -s {stname} -u {s3_user}"
                 cli_command = cmd
                 rc, out, err = ssh_exec(cmd, timeout=20)
