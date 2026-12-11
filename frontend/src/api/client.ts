@@ -189,6 +189,28 @@ export const api = {
       body: JSON.stringify({ key, version_id }),
     }),
 
+  getTagsStatus: () => req<any>('/tags/status'),
+  seedTaggedAssets: () => req<any>('/tags/seed', { method: 'POST' }),
+  uploadTaggedFile: (payload: {
+    filename: string;
+    content_base64: string;
+    content_type?: string;
+    initial_ddn_tags?: number;
+  }) => req<any>('/tags/upload', { method: 'POST', body: JSON.stringify(payload) }),
+  inspectObjectTags: (key: string, prefix = '') =>
+    req<any>(
+      `/tags/inspect?key=${encodeURIComponent(key)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`
+    ),
+  addBulkTags: (payload: {
+    key: string;
+    count?: number;
+    namespace?: string;
+    custom_key?: string;
+    custom_value?: string;
+  }) => req<any>('/tags/add-bulk', { method: 'POST', body: JSON.stringify(payload) }),
+  searchTags: (q: string) => req<any>(`/tags/search?q=${encodeURIComponent(q)}`),
+  resetTagsBucket: () => req<any>('/tags/reset', { method: 'DELETE' }),
+
   resetEnv: (clear_tenant_a_metrics = false, delete_tenant_b_objects = true) =>
     req<any>('/reset', {
       method: 'POST',

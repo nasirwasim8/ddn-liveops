@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import admin_ops, checkpoint, explorer, health, metrics, reset, tenants, workloads
+from app.routers import admin_ops, checkpoint, explorer, health, metrics, reset, tags, tenants, workloads
 from app.services.load_generator import load_manager
 
 
@@ -43,6 +43,7 @@ app.include_router(admin_ops.router, prefix="/api", tags=["admin-ops"])
 app.include_router(workloads.router, prefix="/api", tags=["workloads"])
 app.include_router(checkpoint.router, prefix="/api", tags=["checkpoint"])
 app.include_router(explorer.router, prefix="/api", tags=["explorer"])
+app.include_router(tags.router, prefix="/api", tags=["unlimited-tags"])
 app.include_router(reset.router, prefix="/api", tags=["reset"])
 
 

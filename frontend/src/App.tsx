@@ -8,6 +8,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sliders,
+  Tag,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -20,10 +21,11 @@ import AdminOpsPage from './pages/AdminOpsPage';
 import WorkloadsPage from './pages/WorkloadsPage';
 import LiveChatPage from './pages/LiveChatPage';
 import InfiniaExplorerPage from './pages/InfiniaExplorerPage';
+import UnlimitedTagsPage from './pages/UnlimitedTagsPage';
 import CheckpointPage from './pages/CheckpointPage';
 import ResetSettingsPage from './pages/ResetSettingsPage';
 
-type TabId = 'runtime' | 'tenants' | 'bulk' | 'teardown' | 'admin' | 'workloads' | 'chat' | 'explorer' | 'checkpoint' | 'reset';
+type TabId = 'runtime' | 'tenants' | 'bulk' | 'teardown' | 'admin' | 'workloads' | 'chat' | 'explorer' | 'tags' | 'checkpoint' | 'reset';
 
 interface NavGroup {
   heading: string;
@@ -57,6 +59,7 @@ const NAV_GROUPS: NavGroup[] = [
     heading: 'STORAGE & RECOVERY',
     items: [
       { id: 'explorer', label: 'Infinia Explorer', icon: HardDrive },
+      { id: 'tags', label: 'Unlimited Tags (2.5.1)', icon: Tag },
       { id: 'checkpoint', label: 'App Checkpoint & Restore', icon: RotateCcw },
       { id: 'reset', label: 'Reset & Config', icon: RefreshCw },
     ],
@@ -71,6 +74,7 @@ const TOP_TABS: { id: TabId; label: string }[] = [
   { id: 'tenants', label: 'Tenants' },
   { id: 'bulk', label: 'Bulk' },
   { id: 'explorer', label: 'Infinia Explorer' },
+  { id: 'tags', label: 'Unlimited Tags' },
   { id: 'checkpoint', label: 'App Checkpoint' },
   { id: 'reset', label: 'Setup' },
 ];
@@ -210,6 +214,7 @@ export default function App() {
             {tab === 'workloads' && <WorkloadsPage />}
             {tab === 'chat' && <LiveChatPage onNavigate={(t) => setTab(t)} />}
             {tab === 'explorer' && <InfiniaExplorerPage />}
+            {tab === 'tags' && <UnlimitedTagsPage />}
             {tab === 'checkpoint' && <CheckpointPage />}
             {tab === 'reset' && <ResetSettingsPage />}
           </div>
