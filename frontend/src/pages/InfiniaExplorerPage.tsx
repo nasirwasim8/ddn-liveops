@@ -709,49 +709,16 @@ export default function InfiniaExplorerPage() {
             ) : tagModal.data ? (
               <div className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono font-semibold text-slate-700">
-                      AWS Tags: {tagModal.data.aws_count} ({tagModal.data.aws_ms} ms)
-                    </span>
-                    <span className="rounded-full bg-blue-600 px-2.5 py-0.5 font-mono font-bold text-white">
-                      DDN Unlimited (ddn:*): {tagModal.data.ddn_count} ({tagModal.data.ddn_ms} ms)
-                    </span>
-                  </div>
+                  <span className="rounded-full bg-blue-600 px-3 py-1 font-mono font-bold text-white">
+                    DDN Unlimited (ddn:*): {tagModal.data.ddn_count} ({tagModal.data.ddn_ms} ms)
+                  </span>
                   <input
                     type="text"
                     value={tagModal.filter}
                     onChange={(e) => setTagModal((p) => ({ ...p, filter: e.target.value }))}
                     placeholder="Filter tags..."
-                    className="w-48 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
+                    className="w-56 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
                   />
-                </div>
-
-                {/* AWS Tags */}
-                <div>
-                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    Standard AWS-Compliant Tags ({tagModal.data.aws_count})
-                  </div>
-                  {tagModal.data.aws_tags?.length ? (
-                    <div className="flex flex-wrap gap-1.5">
-                      {tagModal.data.aws_tags
-                        .filter(
-                          (t: any) =>
-                            !tagModal.filter ||
-                            t.Key.toLowerCase().includes(tagModal.filter.toLowerCase()) ||
-                            t.Value.toLowerCase().includes(tagModal.filter.toLowerCase())
-                        )
-                        .map((t: any) => (
-                          <span
-                            key={t.Key}
-                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700"
-                          >
-                            <strong className="text-slate-900">{t.Key}</strong>={t.Value}
-                          </span>
-                        ))}
-                    </div>
-                  ) : (
-                    <div className="text-xs text-slate-400">No AWS-compliant tags on this object.</div>
-                  )}
                 </div>
 
                 {/* DDN Unlimited Tags */}
@@ -760,7 +727,7 @@ export default function InfiniaExplorerPage() {
                     DDN Infinia 2.5.1 Unlimited Tags ({tagModal.data.ddn_count})
                   </div>
                   {tagModal.data.ddn_tags?.length ? (
-                    <div className="max-h-60 overflow-y-auto rounded-xl border border-blue-100 bg-blue-50/40 p-3 flex flex-wrap gap-1.5">
+                    <div className="max-h-72 overflow-y-auto rounded-xl border border-blue-100 bg-blue-50/40 p-3 flex flex-wrap gap-1.5">
                       {tagModal.data.ddn_tags
                         .filter(
                           (t: any) =>
