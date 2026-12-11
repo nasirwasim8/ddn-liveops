@@ -79,7 +79,10 @@ def analyze_dashboard(hours: float = 0.25, use_llm: bool = False) -> Dict[str, A
     p50_vals_a = [float(r["s3_p50_ms"]) for r in ok_a if float(r.get("s3_p50_ms") or 0) > 0]
     p99_vals_a = [float(r["s3_p99_ms"]) for r in ok_a if float(r.get("s3_p99_ms") or 0) > 0]
 
-    vllm_rows = [r for r in ok_a if str(r.get("workload_mode") or "").startswith("vllm_inference")]
+    vllm_rows = [
+        r for r in ok_a
+        if str(r.get("workload_mode") or "").startswith(("vllm_inference", "agentic_trace_replay"))
+    ]
     ttft_vals = [float(r["ttft_ms"]) for r in vllm_rows if float(r.get("ttft_ms") or 0) > 0]
     prefill_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_miss_prefill"]
     reuse_rows = [r for r in vllm_rows if r.get("cache_status") == "kv_hit_reuse"]

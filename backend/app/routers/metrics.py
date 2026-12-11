@@ -69,7 +69,10 @@ def get_report_data(hours: float = Query(24.0, ge=0.05, le=168.0)):
     total_samples = len(rows)
     total_errors = sum(int(r.get("error_count") or 0) for r in rows)
     fulfilled = [r for r in rows if int(r.get("error_count") or 0) == 0]
-    vllm_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("vllm_inference")]
+    vllm_rows = [
+        r for r in fulfilled
+        if str(r.get("workload_mode") or "").startswith(("vllm_inference", "agentic_trace_replay"))
+    ]
     soak_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("s3_soak")]
     noisy_rows = [r for r in fulfilled if str(r.get("workload_mode") or "").startswith("noisy_neighbor")]
 

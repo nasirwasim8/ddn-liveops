@@ -385,6 +385,9 @@ export default function WorkloadsPage() {
                   className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 disabled:opacity-50"
                 >
                   <option value="vllm_inference">vLLM + LMCache Inference (GPU / P1)</option>
+                  {slot === 'tenant_a' && (
+                    <option value="agentic_trace_replay">Agentic Trace Replay (SemiAnalysis CC-Traces · GPU)</option>
+                  )}
                   <option value="s3_soak">S3 KV-Chunk Soak (No GPU / P0)</option>
                   {slot === 'tenant_b' && (
                     <option value="noisy_neighbor">Noisy Neighbor Burst (2MB PUT/GET + List/Delete)</option>
@@ -526,7 +529,21 @@ export default function WorkloadsPage() {
                 </button>
                 {expandedInfo[slot] && (
                   <div className="mt-2.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 text-xs leading-relaxed text-slate-600 space-y-1.5">
-                    {mode === 'vllm_inference' ? (
+                    {mode === 'agentic_trace_replay' ? (
+                      <>
+                        <p>
+                          <strong className="text-slate-800">Trace Source (SemiAnalysis / AgentX):</strong> Replays a curated 8K-context-scaled slice of 12 real multi-turn Claude Code agentic sessions from{' '}
+                          <span className="font-mono text-blue-700">semianalysisai/cc-traces-weka-no-subagents-051826</span> (Apache-2.0) — preserving real 64-token <span className="font-mono">hash_ids</span> prefix overlap.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">Interleaved Multi-Turn Pattern:</strong> Runs 4 concurrent coding agents in round-robin across 7 growing turns each (<span className="font-mono">768 → 3,648 tokens</span>). Turn 1 computes full GPU prefill; Turns 2–7 append real delta blocks achieving <strong>85–92% prefix reuse</strong> while offloading incremental <span className="font-mono">BFLOAT16</span> KV deltas to{' '}
+                          <span className="font-mono text-blue-700">{worker?.bucket || 'liveops-kv-a'}</span>.
+                        </p>
+                        <p>
+                          <strong className="text-slate-800">Lab-Safe Scaling &amp; S3 Telemetry:</strong> Contexts are windowed to fit safely within <span className="font-mono">max_model_len=8192</span> on this 24 GB GPU with automatic 12–15 GB LRU KV eviction, while running 5 live S3 probes/tick to track Infinia <strong>p50 / p99</strong> under realistic agentic contention.
+                        </p>
+                      </>
+                    ) : mode === 'vllm_inference' ? (
                       <>
                         <p>
                           <strong className="text-slate-800">Client Pattern:</strong> 1 dedicated continuous worker submits live streaming prompts every ~3s to{' '}

@@ -111,7 +111,7 @@ def start_workload(tenant_key: str, req: StartWorkloadRequest):
     tcfg = get_tenant_config(tenant_key)
     if tenant_key == "tenant_b" and not tcfg.get("provisioned"):
         raise HTTPException(status_code=400, detail="Tenant B is not provisioned yet. Onboard Tenant B first.")
-    if req.workload_mode == "vllm_inference" and load_config().get("mode") == "live":
+    if req.workload_mode in ("vllm_inference", "agentic_trace_replay") and load_config().get("mode") == "live":
         guard = check_kv_demo_guard()
         if not guard["safe_to_start_inference"]:
             raise HTTPException(status_code=409, detail=guard["message"])

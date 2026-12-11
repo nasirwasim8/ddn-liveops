@@ -12,12 +12,43 @@ import random
 import statistics
 import threading
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import requests
 
 from app.core.config import ensure_bucket, get_s3_client, get_tenant_config, load_config
 from app.core.metrics_store import metrics_store
+
+_CURATED_TRACES_CACHE: Optional[List[Dict[str, Any]]] = None
+
+
+def _load_curated_traces() -> List[Dict[str, Any]]:
+    """Lazy-load the curated 8K-scaled SemiAnalysis CC-Traces slice (Apache-2.0)."""
+    global _CURATED_TRACES_CACHE
+    if _CURATED_TRACES_CACHE is not None:
+        return _CURATED_TRACES_CACHE
+    data_path = Path(__file__).resolve().parent.parent / "data" / "cc_traces_curated.json"
+    try:
+        raw = json.loads(data_path.read_text(encoding="utf-8"))
+        _CURATED_TRACES_CACHE = raw.get("traces", [])
+    except Exception:
+        _CURATED_TRACES_CACHE = []
+    return _CURATED_TRACES_CACHE
+
+
+def _hash_block_to_text(trace_id: str, cycle_id: int, hash_id: int) -> str:
+    """Deterministically map a 64-token CC-Trace hash_id to a ~64-token coding-agent block.
+    Identical (trace_id, cycle_id, hash_id) across turns produces bit-for-bit identical tokens
+    for real vLLM + LMCache prefix reuse."""
+    return (
+        f"[cc_trace:{trace_id}:c{cycle_id}:blk_{hash_id:05d}] "
+        f"agentic_coding_step file_diff=module_{hash_id % 97}.py "
+        f"ast_node=fn_{hash_id % 313} tool_call=pytest_check "
+        f"kv_block_hash={hash_id} status=verified_context "
+        f"storage_tier=infinia_s3_kv_cache latency_budget_ms=150 "
+        f"multi_turn_prefix_alignment=64tok_chunk_preserved."
+    )
 
 SHARED_SYSTEM_PREFIX = (
     "You are a senior enterprise AI infrastructure and storage architect specializing in large-scale "
@@ -137,6 +168,11 @@ class TenantWorkloadWorker:
         self.recent_requests: List[Dict[str, Any]] = []
         self._last_gc_ts: float = 0.0
         self._gc_lock = threading.Lock()
+        # Interleaved multi-turn SemiAnalysis CC-Trace replay state (4 concurrent agent streams)
+        self._trace_slots: List[Dict[str, int]] = []
+        self._trace_rr_cursor: int = 0
+        self._trace_next_idx: int = 0
+        self._trace_cycle: int = 1
 
     def start(
         self,
@@ -195,6 +231,10 @@ class TenantWorkloadWorker:
         self.recent_requests.clear()
         self._recent_sessions.clear()
         self._session_counter = 0
+        self._trace_slots.clear()
+        self._trace_rr_cursor = 0
+        self._trace_next_idx = 0
+        self._trace_cycle = 1
         self.total_ops = 0
         self.last_sample = {}
         self.last_error = None
@@ -231,6 +271,8 @@ class TenantWorkloadWorker:
                     sample = self._tick_dryrun()
                 elif self.workload_mode == "vllm_inference":
                     sample = self._tick_vllm()
+                elif self.workload_mode == "agentic_trace_replay":
+                    sample = self._tick_trace_replay()
                 elif self.workload_mode == "noisy_neighbor":
                     sample = self._tick_noisy_neighbor()
                 else:
@@ -541,6 +583,168 @@ class TenantWorkloadWorker:
             "error_count": 0,
             "cache_status": cache_status,
             "session_id": sid,
+        }
+
+    def _tick_trace_replay(self) -> Dict[str, Any]:
+        """Replay real curated multi-turn SemiAnalysis CC-Traces (8K-scaled 64-tok hash_ids) against local vLLM + LMCache."""
+        traces = _load_curated_traces()
+        if not traces:
+            return self._tick_vllm()
+
+        # Maintain 4 interleaved concurrent multi-turn coding agent slots
+        num_slots = min(4, len(traces))
+        if not self._trace_slots:
+            for _ in range(num_slots):
+                self._trace_slots.append({
+                    "trace_idx": self._trace_next_idx % len(traces),
+                    "turn_idx": 0,
+                    "cycle": self._trace_cycle,
+                })
+                self._trace_next_idx += 1
+
+        slot = self._trace_slots[self._trace_rr_cursor % len(self._trace_slots)]
+        self._trace_rr_cursor += 1
+
+        trace = traces[slot["trace_idx"]]
+        turns = trace["turns"]
+        turn_obj = turns[slot["turn_idx"]]
+        trace_id = trace["trace_id"]
+        cycle_id = slot["cycle"]
+        turn_num = turn_obj["turn"]
+        total_turns = len(turns)
+        prefix_hit_pct = float(turn_obj.get("prefix_hit_pct", 0.0))
+        scaled_in_tok = int(turn_obj.get("scaled_in_tokens", len(turn_obj["hash_ids"]) * 64))
+        delta_tok = int(turn_obj.get("delta_blocks", 0)) * 64
+        cache_status = "kv_miss_prefill" if slot["turn_idx"] == 0 else "kv_hit_reuse"
+
+        # Advance turn (or rotate in next trace when finished)
+        slot["turn_idx"] += 1
+        if slot["turn_idx"] >= total_turns:
+            if self._trace_next_idx >= len(traces):
+                self._trace_next_idx = 0
+                self._trace_cycle += 1
+            slot["trace_idx"] = self._trace_next_idx
+            slot["turn_idx"] = 0
+            slot["cycle"] = self._trace_cycle
+            self._trace_next_idx += 1
+
+        # Build exact hash-preserving prompt so shared hash_ids produce identical KV prefix chunks
+        blocks_text = "\n".join(
+            _hash_block_to_text(trace_id, cycle_id, int(hid))
+            for hid in turn_obj["hash_ids"]
+        )
+        query_line = (
+            f"CC-Trace {trace_id[:8]} · Turn {turn_num}/{total_turns} "
+            f"(~{scaled_in_tok} tok · {prefix_hit_pct}% prefix overlap · +{delta_tok} delta tok)"
+        )
+        full_prompt = (
+            f"{blocks_text}\n\n"
+            f"Agentic coding turn {turn_num}/{total_turns} for trace {trace_id[:8]}. "
+            f"Give a concise 1-sentence next engineering action."
+        )
+
+        # Trigger non-blocking soft LRU KV-block cap check (15 GB -> 12 GB) every 90s
+        now_ts = time.time()
+        if now_ts - self._last_gc_ts >= 90.0:
+            self._last_gc_ts = now_ts
+            threading.Thread(
+                target=self._evict_old_kv_blocks_if_needed,
+                name=f"liveops-kv-gc-{self.tenant_key}",
+                daemon=True,
+            ).start()
+
+        tcfg = get_tenant_config(self.tenant_key)
+        port = tcfg.get("vllm_port", 11010)
+        model = tcfg.get("model", "meta-llama/Llama-3.1-8B-Instruct")
+        url = f"http://127.0.0.1:{port}/v1/chat/completions"
+
+        t0 = time.perf_counter()
+        first_token_time: Optional[float] = None
+        token_chunks = 0
+        reply_parts: List[str] = []
+
+        vllm_payload: Dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": full_prompt}],
+            "max_tokens": min(64, int(turn_obj.get("max_out_tokens", 48))),
+            "temperature": 0.1,
+            "stream": True,
+        }
+        if "qwen3" in model.lower():
+            vllm_payload["chat_template_kwargs"] = {"enable_thinking": False}
+
+        with requests.post(url, json=vllm_payload, stream=True, timeout=60) as resp:
+            resp.raise_for_status()
+            for raw_line in resp.iter_lines(decode_unicode=True):
+                if not raw_line or not raw_line.startswith("data:"):
+                    continue
+                data_str = raw_line[5:].strip()
+                if data_str == "[DONE]":
+                    break
+                try:
+                    chunk = json.loads(data_str)
+                    delta = chunk.get("choices", [{}])[0].get("delta", {})
+                    if delta.get("content"):
+                        if first_token_time is None:
+                            first_token_time = time.perf_counter()
+                        token_chunks += 1
+                        if len(reply_parts) < 32:
+                            reply_parts.append(delta["content"])
+                except Exception:
+                    continue
+
+        total_s = max(0.001, time.perf_counter() - t0)
+        ttft_ms = ((first_token_time - t0) * 1000.0) if first_token_time else (total_s * 1000.0)
+        decode_s = max(0.001, (time.perf_counter() - (first_token_time or t0)))
+        tok_s = token_chunks / decode_s if token_chunks else 0.0
+        self.total_ops += 1
+        response_preview = " ".join("".join(reply_parts).split())[:160]
+
+        self.recent_requests.append({
+            "ts": time.time(),
+            "session_id": turn_num,
+            "topic": f"CC-Trace {trace_id[:8]} · Turn {turn_num}/{total_turns}",
+            "query": query_line,
+            "response_preview": response_preview,
+            "cache_status": cache_status,
+            "ttft_ms": round(ttft_ms, 1),
+            "trace_id": trace_id[:8],
+            "turn": turn_num,
+            "total_turns": total_turns,
+            "prefix_hit_pct": prefix_hit_pct,
+            "scaled_in_tokens": scaled_in_tok,
+        })
+        if len(self.recent_requests) > 10:
+            self.recent_requests = self.recent_requests[-10:]
+
+        # 5 quick S3 probes on tenant bucket for live p50 / p99 telemetry
+        s3_p50 = 0.0
+        s3_p99 = 0.0
+        try:
+            s3 = get_s3_client(self.tenant_key)
+            bucket = tcfg["bucket"]
+            probe_ms: List[float] = []
+            for _ in range(5):
+                p0 = time.perf_counter()
+                s3.list_objects_v2(Bucket=bucket, MaxKeys=10)
+                probe_ms.append((time.perf_counter() - p0) * 1000.0)
+            s3_p50 = statistics.median(probe_ms)
+            s3_p99 = _percentile(probe_ms, 99)
+        except Exception:
+            pass
+
+        return {
+            "ts": time.time(),
+            "workload_mode": "agentic_trace_replay",
+            "ttft_ms": round(ttft_ms, 2),
+            "tokens_per_sec": round(tok_s, 2),
+            "s3_p50_ms": round(s3_p50, 2),
+            "s3_p99_ms": round(s3_p99, 2),
+            "ops_per_sec": round(1.0 / total_s, 2),
+            "throughput_mbps": 0.0,
+            "error_count": 0,
+            "cache_status": cache_status,
+            "session_id": turn_num,
         }
 
     def _evict_old_kv_blocks_if_needed(

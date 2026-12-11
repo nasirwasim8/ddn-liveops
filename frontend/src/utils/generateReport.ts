@@ -184,6 +184,15 @@ export function openValidationReport(data: any): void {
   const hasBActivity = Boolean(workerB.running || lastPointB || (kpis.noisy_batches || 0) > 0 || env.tenant_b?.provisioned);
 
   const describeWorkload = (mode: string, tenantLabel: string, bucket: string, profile?: string) => {
+    if (String(mode).startsWith('agentic_trace_replay')) {
+      return {
+        badge: 'Agentic Trace Replay (SemiAnalysis CC-Traces)',
+        badgeColor: '#4F46E5',
+        badgeBg: '#EEF2FF',
+        summary: `Replays a curated 8K-scaled slice of 12 real multi-turn Claude Code agentic sessions (semianalysisai/cc-traces-weka-no-subagents-051826, Apache-2.0) across 4 interleaved agents (768 → 3,648 tokens/turn).`,
+        detail: `Preserves real 64-token hash_ids prefix overlap (85–92% multi-turn KV prefix reuse) while offloading incremental BFLOAT16 KV delta chunks to ${bucket} on DDN Infinia alongside 5 live S3 latency probes per tick.`,
+      };
+    }
     if (String(mode).startsWith('vllm_inference')) {
       return {
         badge: 'vLLM + LMCache Inference (GPU)',
