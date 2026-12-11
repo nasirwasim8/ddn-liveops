@@ -343,8 +343,10 @@ def upload_clean_sample(req: SeedSampleRequest):
     }
 
 
-def _build_domain_tag_pairs(asset_type: str, count: int) -> List[tuple]:
-    """Generate N realistic (key_without_prefix, value) pairs tailored to Image, Document, or Video."""
+def _build_domain_tag_pairs(asset_type: str, count: int, exclude_keys: Optional[set] = None) -> List[tuple]:
+    """Generate N realistic (key_without_prefix, value) pairs tailored to Image, Document, or Video,
+    skipping any key names already present in exclude_keys so successive writes append cleanly."""
+    excluded = exclude_keys or set()
     if asset_type == "Image":
         base = [
             ("cv.scene", "highway-night-rain"),
@@ -397,10 +399,18 @@ def _build_domain_tag_pairs(asset_type: str, count: int) -> List[tuple]:
         pfx = "nlp.topic_"
         val_pfx = "risk_factor_"
 
-    pairs = list(base[:count])
+    pairs: List[tuple] = []
+    for k, v in base:
+        if len(pairs) >= count:
+            break
+        if k not in excluded and f"ddn:{k}" not in excluded:
+            pairs.append((k, v))
+
     idx = 1
     while len(pairs) < count:
-        pairs.append((f"{pfx}{idx:03d}", f"{val_pfx}{idx:03d}"))
+        cand = f"{pfx}{idx:03d}"
+        if cand not in excluded and f"ddn:{cand}" not in excluded:
+            pairs.append((cand, f"{val_pfx}{idx:03d}"))
         idx += 1
     return pairs
 
@@ -416,7 +426,11 @@ def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
     s3 = get_s3_client("tenant_a")
     n = max(1, min(500, int(req.count)))
     asset_type = _infer_asset_type(req.key)
-    pairs = _build_domain_tag_pairs(asset_type, n)
+
+    # Read existing ddn: keys so successive Apply clicks cleanly APPEND new unique tags on Infinia
+    pre_existing = _get_tags_with_headers(s3, TAGS_BUCKET, req.key, unlimited=True)
+    existing_ddn_keys = {t["Key"] for t in pre_existing["tags"] if t["Key"].startswith("ddn:")}
+    pairs = _build_domain_tag_pairs(asset_type, n, exclude_keys=existing_ddn_keys)
 
     # 1. Standard AWS S3 PutObjectTagging (NO prefix -> subject to AWS 10-tag ceiling)
     aws_tagset = [{"Key": k, "Value": v} for k, v in pairs]
@@ -446,7 +460,7 @@ def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
             "message": err.get("Message", str(exc)),
         }
 
-    # 2. DDN Infinia 2.5.1 Unlimited PutObjectTagging ('ddn:' prefix -> unlimited!)
+    # 2. DDN Infinia 2.5.1 Unlimited PutObjectTagging ('ddn:' prefix -> merges & appends!)
     ddn_tagset = [{"Key": f"ddn:{k}", "Value": v} for k, v in pairs]
     t1 = time.perf_counter()
     s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=req.key, Tagging={"TagSet": ddn_tagset})
@@ -462,12 +476,12 @@ def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
         "verified_ddn_tags": ddn_only_count,
         "put_ms": ddn_put_ms,
         "get_ms": verified["latency_ms"],
-        "message": f"Stored {n} ddn: tags in {ddn_put_ms} ms — verified {ddn_only_count} unlimited tags via x-ddn-tagging-unlimited: true.",
+        "message": f"Appended +{n} ddn: tags in {ddn_put_ms} ms — verified {ddn_only_count} total unlimited tags via x-ddn-tagging-unlimited: true.",
     }
 
     metrics_store.record_event(
         category="admin",
-        label=f"Tags Showdown ({n} tags on {req.key.split('/')[-1]}): AWS {aws_result['status'].upper()} vs Infinia PASS ({ddn_put_ms} ms)",
+        label=f"Tags Showdown (+{n} tags on {req.key.split('/')[-1]}): AWS {aws_result['status'].upper()} vs Infinia PASS ({ddn_only_count} total, {ddn_put_ms} ms)",
         tenant="tenant_a",
         duration_ms=ddn_put_ms,
     )
@@ -478,6 +492,47 @@ def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
         "aws": aws_result,
         "ddn": ddn_result,
     }
+
+
+@router.post("/tags/aws-add-bulk")
+def aws_add_bulk_tags(req: CompareWriteRequest):
+    """Attempt to write N standard AWS S3 tags (no ddn: prefix) to prove AWS's 10-tag ceiling live."""
+    s3 = get_s3_client("tenant_a")
+    n = max(1, min(500, int(req.count)))
+    asset_type = _infer_asset_type(req.key)
+    pairs = _build_domain_tag_pairs(asset_type, n)
+    aws_tagset = [{"Key": k, "Value": v} for k, v in pairs]
+    t0 = time.perf_counter()
+    try:
+        s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=req.key, Tagging={"TagSet": aws_tagset})
+        aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return {
+            "key": req.key,
+            "aws": {
+                "status": "passed",
+                "http_status": 200,
+                "tags_attempted": n,
+                "tags_written": n,
+                "latency_ms": aws_ms,
+                "message": f"Accepted {n} AWS-compliant tags (within the 10-tag AWS S3 limit).",
+            },
+        }
+    except ClientError as exc:
+        aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        err = exc.response.get("Error", {})
+        http_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 400)
+        return {
+            "key": req.key,
+            "aws": {
+                "status": "rejected",
+                "http_status": http_code,
+                "tags_attempted": n,
+                "tags_written": 0,
+                "latency_ms": aws_ms,
+                "error_code": err.get("Code", "BadRequest"),
+                "message": err.get("Message", str(exc)),
+            },
+        }
 
 
 @router.get("/tags/inspect")

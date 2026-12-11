@@ -167,12 +167,43 @@ export default function UnlimitedTagsPage() {
     }
   };
 
+  const handleAwsAddMore = async (count: number) => {
+    if (!selectedKey) return;
+    setBusy(`aws-add-${count}`);
+    setError('');
+    try {
+      const res = await api.awsAddBulkTags(selectedKey, count);
+      setCompareRes((prev: any) => ({
+        ...(prev && prev.key === selectedKey ? prev : { key: selectedKey }),
+        key: selectedKey,
+        aws: res.aws,
+      }));
+      await Promise.all([loadStatus(selectedKey), loadInspect(selectedKey, prefixFilter)]);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleAddMore = async (count: number) => {
     if (!selectedKey) return;
     setBusy(`add-${count}`);
     setError('');
     try {
-      await api.addBulkTags({ key: selectedKey, count });
+      const res = await api.addBulkTags({ key: selectedKey, count });
+      setCompareRes((prev: any) => ({
+        ...(prev && prev.key === selectedKey ? prev : { key: selectedKey }),
+        key: selectedKey,
+        ddn: {
+          status: 'passed',
+          http_status: 200,
+          tags_written: res.added_count,
+          verified_ddn_tags: res.verified_total_tags,
+          put_ms: res.put_ms,
+          get_ms: res.verify_get_ms,
+        },
+      }));
       await Promise.all([loadStatus(selectedKey), loadInspect(selectedKey, prefixFilter)]);
     } catch (e: any) {
       setError(e.message);
@@ -460,6 +491,25 @@ export default function UnlimitedTagsPage() {
                 <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                   Stored: {inspectData?.aws_view?.count ?? 0} / 10 max
                 </span>
+              </div>
+
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => handleAwsAddMore(100)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                >
+                  <Plus className="h-3 w-3" /> {busy === 'aws-add-100' ? '...' : '+100'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy !== null}
+                  onClick={() => handleAwsAddMore(250)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+                >
+                  <Plus className="h-3 w-3" /> {busy === 'aws-add-250' ? '...' : '+250'}
+                </button>
               </div>
 
               {/* Live AWS Result Banner */}

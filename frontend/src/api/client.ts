@@ -200,6 +200,8 @@ export const api = {
   }) => req<any>('/tags/upload', { method: 'POST', body: JSON.stringify(payload) }),
   compareWriteTags: (key: string, count: number) =>
     req<any>('/tags/compare-write', { method: 'POST', body: JSON.stringify({ key, count }) }),
+  awsAddBulkTags: (key: string, count: number) =>
+    req<any>('/tags/aws-add-bulk', { method: 'POST', body: JSON.stringify({ key, count }) }),
   inspectObjectTags: (key: string, prefix = '') =>
     req<any>(
       `/tags/inspect?key=${encodeURIComponent(key)}${prefix ? `&prefix=${encodeURIComponent(prefix)}` : ''}`
