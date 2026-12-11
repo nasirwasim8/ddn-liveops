@@ -188,6 +188,10 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ key, version_id }),
     }),
+  getExplorerObjectTags: (bucket: string, key: string, tenant_key = 'tenant_a') =>
+    req<any>(
+      `/explorer/buckets/${encodeURIComponent(bucket)}/objects/tags?key=${encodeURIComponent(key)}&tenant_key=${tenant_key}`
+    ),
 
   getTagsStatus: () => req<any>('/tags/status'),
   seedTaggedAssets: () => req<any>('/tags/seed', { method: 'POST' }),

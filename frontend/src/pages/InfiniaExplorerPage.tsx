@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ChevronRight, Database, Folder, HardDrive, Plus, RefreshCw, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Database, Folder, HardDrive, Plus, RefreshCw, RotateCcw, Search, Tag, Trash2, X } from 'lucide-react';
 import { api } from '../api/client';
 
 function formatBytes(bytes: number): string {
@@ -28,8 +28,26 @@ export default function InfiniaExplorerPage() {
   const [newBucketVersioning, setNewBucketVersioning] = useState(false);
   const [newBucketObjectLock, setNewBucketObjectLock] = useState(false);
   const [creatingBucket, setCreatingBucket] = useState(false);
+  const [tagModal, setTagModal] = useState<{ open: boolean; key: string; loading: boolean; data: any; filter: string }>({
+    open: false,
+    key: '',
+    loading: false,
+    data: null,
+    filter: '',
+  });
   const [statusMsg, setStatusMsg] = useState('');
   const [error, setError] = useState('');
+
+  const handleInspectTags = async (key: string) => {
+    if (!selectedBucket) return;
+    setTagModal({ open: true, key, loading: true, data: null, filter: '' });
+    try {
+      const res = await api.getExplorerObjectTags(selectedBucket, key, tenantKey);
+      setTagModal((prev) => ({ ...prev, loading: false, data: res }));
+    } catch (e: any) {
+      setTagModal((prev) => ({ ...prev, loading: false, data: { error: e.message } }));
+    }
+  };
 
   const loadBuckets = async (tk: 'tenant_a' | 'tenant_b' = tenantKey) => {
     setLoading(true);
@@ -605,7 +623,14 @@ export default function InfiniaExplorerPage() {
                                     KV BFLOAT16
                                   </span>
                                 )}
-                                <span className="font-mono text-xs text-slate-800 break-all">{obj.key}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleInspectTags(obj.key)}
+                                  title="Click to inspect AWS & DDN Unlimited tags on this object"
+                                  className="text-left font-mono text-xs text-slate-800 hover:text-blue-700 hover:underline break-all cursor-pointer"
+                                >
+                                  {obj.key}
+                                </button>
                               </div>
                             </td>
                             <td className="py-2.5 pr-4 whitespace-nowrap font-mono text-xs font-semibold text-slate-700">
@@ -614,7 +639,15 @@ export default function InfiniaExplorerPage() {
                             <td className="py-2.5 pr-4 whitespace-nowrap text-xs text-slate-500">
                               {obj.last_modified ? new Date(obj.last_modified).toLocaleString() : '—'}
                             </td>
-                            <td className="py-2.5 text-right">
+                            <td className="py-2.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleInspectTags(obj.key)}
+                                title="Inspect object tags (AWS + DDN Unlimited)"
+                                className="rounded p-1 text-slate-400 hover:bg-blue-50 hover:text-blue-600 mr-1"
+                              >
+                                <Tag className="h-4 w-4" />
+                              </button>
                               {canDelete && (
                                 <button
                                   onClick={() => handleDeleteObj(obj.key)}
@@ -634,6 +667,125 @@ export default function InfiniaExplorerPage() {
           )}
         </div>
       </div>
+
+      {/* Object Tags Inspector Modal */}
+      {tagModal.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]"
+          onClick={() => setTagModal((p) => ({ ...p, open: false }))}
+        >
+          <div
+            className="w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <Tag className="h-4 w-4 text-blue-600 shrink-0" />
+                  <h3 className="text-base font-bold text-slate-900">Object Tags Inspector</h3>
+                  <span className="rounded bg-blue-50 border border-blue-200 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                    {selectedBucket}
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-xs text-slate-600 break-all">{tagModal.key}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTagModal((p) => ({ ...p, open: false }))}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {tagModal.loading ? (
+              <div className="py-10 text-center text-xs text-slate-500">
+                Fetching AWS &amp; DDN Unlimited tags from Infinia S3...
+              </div>
+            ) : tagModal.data?.error ? (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                {tagModal.data.error}
+              </div>
+            ) : tagModal.data ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-slate-100 px-2.5 py-0.5 font-mono font-semibold text-slate-700">
+                      AWS Tags: {tagModal.data.aws_count} ({tagModal.data.aws_ms} ms)
+                    </span>
+                    <span className="rounded-full bg-blue-600 px-2.5 py-0.5 font-mono font-bold text-white">
+                      DDN Unlimited (ddn:*): {tagModal.data.ddn_count} ({tagModal.data.ddn_ms} ms)
+                    </span>
+                  </div>
+                  <input
+                    type="text"
+                    value={tagModal.filter}
+                    onChange={(e) => setTagModal((p) => ({ ...p, filter: e.target.value }))}
+                    placeholder="Filter tags..."
+                    className="w-48 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs focus:border-blue-500 focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                {/* AWS Tags */}
+                <div>
+                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    Standard AWS-Compliant Tags ({tagModal.data.aws_count})
+                  </div>
+                  {tagModal.data.aws_tags?.length ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {tagModal.data.aws_tags
+                        .filter(
+                          (t: any) =>
+                            !tagModal.filter ||
+                            t.Key.toLowerCase().includes(tagModal.filter.toLowerCase()) ||
+                            t.Value.toLowerCase().includes(tagModal.filter.toLowerCase())
+                        )
+                        .map((t: any) => (
+                          <span
+                            key={t.Key}
+                            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-700"
+                          >
+                            <strong className="text-slate-900">{t.Key}</strong>={t.Value}
+                          </span>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-400">No AWS-compliant tags on this object.</div>
+                  )}
+                </div>
+
+                {/* DDN Unlimited Tags */}
+                <div>
+                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wider text-blue-700">
+                    DDN Infinia 2.5.1 Unlimited Tags ({tagModal.data.ddn_count})
+                  </div>
+                  {tagModal.data.ddn_tags?.length ? (
+                    <div className="max-h-60 overflow-y-auto rounded-xl border border-blue-100 bg-blue-50/40 p-3 flex flex-wrap gap-1.5">
+                      {tagModal.data.ddn_tags
+                        .filter(
+                          (t: any) =>
+                            !tagModal.filter ||
+                            t.Key.toLowerCase().includes(tagModal.filter.toLowerCase()) ||
+                            t.Value.toLowerCase().includes(tagModal.filter.toLowerCase())
+                        )
+                        .map((t: any) => (
+                          <span
+                            key={t.Key}
+                            className="rounded-md border border-blue-200/80 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700"
+                          >
+                            <strong className="text-blue-700">{t.Key}</strong>={t.Value}
+                          </span>
+                        ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-400">No DDN unlimited tags on this object.</div>
+                  )}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      )}
 
       {/* New Bucket Modal */}
       {showNewBucketModal && (

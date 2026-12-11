@@ -437,3 +437,51 @@ def restore_object_version(bucket: str, req: RestoreVersionRequest, tenant_key: 
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@router.get("/explorer/buckets/{bucket}/objects/tags")
+def get_explorer_object_tags(
+    bucket: str,
+    key: str = Query(...),
+    tenant_key: str = Query("tenant_a"),
+):
+    """Fetch both Standard AWS S3 tags and DDN Infinia 2.5.1 Unlimited ('ddn:') tags for any object."""
+    if _is_protected_bucket(bucket):
+        raise HTTPException(status_code=403, detail=f"Isolation guardrail: bucket '{bucket}' belongs to another demo.")
+    try:
+        s3 = get_s3_client(tenant_key)
+
+        # 1. Default AWS-compliant GetObjectTagging
+        t0 = time.perf_counter()
+        aws_resp = s3.get_object_tagging(Bucket=bucket, Key=key)
+        aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        aws_tags = aws_resp.get("TagSet", [])
+
+        # 2. DDN Infinia 2.5.1 Unlimited GetObjectTagging (x-ddn-tagging-unlimited: true)
+        def _inject_unlimited(request, **kwargs):
+            request.headers["x-ddn-tagging-unlimited"] = "true"
+            request.headers["x-ddn-tagging-max-tags"] = "1000"
+
+        s3.meta.events.register("before-sign.s3.GetObjectTagging", _inject_unlimited)
+        t1 = time.perf_counter()
+        try:
+            ddn_resp = s3.get_object_tagging(Bucket=bucket, Key=key)
+            ddn_ms = round((time.perf_counter() - t1) * 1000.0, 2)
+            all_tags = ddn_resp.get("TagSet", [])
+        finally:
+            s3.meta.events.unregister("before-sign.s3.GetObjectTagging", _inject_unlimited)
+
+        ddn_only = sorted([t for t in all_tags if t["Key"].startswith("ddn:")], key=lambda x: x["Key"])
+        return {
+            "bucket": bucket,
+            "key": key,
+            "aws_count": len(aws_tags),
+            "aws_ms": aws_ms,
+            "aws_tags": aws_tags,
+            "ddn_count": len(ddn_only),
+            "ddn_ms": ddn_ms,
+            "ddn_tags": ddn_only,
+            "total_count": len(all_tags),
+        }
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
