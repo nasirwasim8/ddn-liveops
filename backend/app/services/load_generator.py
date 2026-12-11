@@ -48,6 +48,15 @@ SESSION_TOPIC_LABELS = [
     "Healthcare Summarizer",
 ]
 
+SESSION_QUERIES = [
+    "Extract the key compliance retention mandates and KV-cache storage priorities for RAG pipeline #{sid}.",
+    "Identify the top 2 latency bottlenecks and prefix-caching optimizations for coding agent session #{sid}.",
+    "Summarize the primary root causes and p99 TTFT SLA safeguards for support copilot session #{sid}.",
+    "Highlight the top 2 financial audit risks and S3 versioning protections for risk portfolio #{sid}.",
+    "Summarize the regional inventory bottlenecks and storage throughput takeaways for forecast job #{sid}.",
+    "List the top 2 tenant-isolation and clinical latency safeguards for healthcare session #{sid}.",
+]
+
 
 PROMPT_PROFILES: Dict[str, Dict[str, Any]] = {
     "small": {
@@ -71,9 +80,10 @@ PROMPT_PROFILES: Dict[str, Dict[str, Any]] = {
 }
 
 
-def _build_realistic_prompt(session_id: int, profile: str = "medium") -> str:
+def _build_realistic_prompt(session_id: int, profile: str = "medium") -> tuple:
     p = PROMPT_PROFILES.get(profile, PROMPT_PROFILES["medium"])
     topic = SESSION_TOPICS[session_id % len(SESSION_TOPICS)]
+    query_line = SESSION_QUERIES[session_id % len(SESSION_QUERIES)].format(sid=session_id)
     base_prefix = (
         "You are a senior enterprise AI infrastructure and storage architect specializing in large-scale "
         "LLM inference deployments on DDN Infinia object storage with vLLM and LMCache KV-cache tiering. "
@@ -89,12 +99,13 @@ def _build_realistic_prompt(session_id: int, profile: str = "medium") -> str:
         f"erasure_coding=4+2, tenant_isolation=strict."
         for i in range(p["context_blocks"])
     )
-    return (
+    full_prompt = (
         f"{base_prefix}\n\n"
         f"=== Active Enterprise Session #{session_id} ===\n"
         f"{filler_paragraphs}\n\n"
-        f"Summarize the top 2 storage and KV-cache takeaways for Session #{session_id} in 3 short bullet points."
+        f"{query_line} Respond in 2 short bullet points."
     )
+    return full_prompt, query_line
 
 
 def _percentile(values: List[float], p: float) -> float:
@@ -442,11 +453,12 @@ class TenantWorkloadWorker:
                 name=f"liveops-kv-gc-{self.tenant_key}",
                 daemon=True,
             ).start()
-        prompt = _build_realistic_prompt(sid, self.prompt_profile)
+        prompt, query_line = _build_realistic_prompt(sid, self.prompt_profile)
 
         t0 = time.perf_counter()
         first_token_time: Optional[float] = None
         token_chunks = 0
+        reply_parts: List[str] = []
 
         vllm_payload: Dict[str, Any] = {
             "model": model,
@@ -478,6 +490,8 @@ class TenantWorkloadWorker:
                         if first_token_time is None:
                             first_token_time = time.perf_counter()
                         token_chunks += 1
+                        if len(reply_parts) < 40:
+                            reply_parts.append(delta["content"])
                 except Exception:
                     continue
 
@@ -486,10 +500,13 @@ class TenantWorkloadWorker:
         decode_s = max(0.001, (time.perf_counter() - (first_token_time or t0)))
         tok_s = token_chunks / decode_s if token_chunks else 0.0
         self.total_ops += 1
+        response_preview = " ".join("".join(reply_parts).split())[:180]
         self.recent_requests.append({
             "ts": time.time(),
             "session_id": sid,
             "topic": SESSION_TOPIC_LABELS[sid % len(SESSION_TOPIC_LABELS)],
+            "query": query_line,
+            "response_preview": response_preview,
             "cache_status": cache_status,
             "ttft_ms": round(ttft_ms, 1),
         })
