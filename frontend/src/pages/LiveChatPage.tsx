@@ -183,6 +183,21 @@ interface ChatMessage {
 const CUSTOM_RAG_SCENARIO_ID = 'custom-rag';
 const CHAT_STORAGE_KEY = 'liveops_live_chat_v1';
 
+function renderFormattedChatText(text: string): React.ReactNode {
+  // Cleanly render **bold** spans while preserving line breaks & bullets
+  const parts = (text || '').split(/(\*\*[^*\n]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 function loadSavedChat() {
   try {
     const raw = sessionStorage.getItem(CHAT_STORAGE_KEY);
@@ -411,7 +426,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
           question: q,
           top_k: ragTopK,
           history: isRepeat ? [] : apiHistory,
-          max_tokens: 240,
+          max_tokens: 450,
           is_repeat_or_followup: isRepeat,
           cold_ttft_ms: baselineTtft,
           previous_prompt_tokens: isRepeat ? prevPromptTokens : null,
@@ -948,7 +963,9 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       : 'bg-white border border-slate-200 text-slate-800 shadow-2xs space-y-2.5'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap leading-relaxed">{m.displayText}</div>
+                  <div className="whitespace-pre-wrap leading-relaxed">
+                    {m.role === 'assistant' ? renderFormattedChatText(m.displayText) : m.displayText}
+                  </div>
 
                   {/* Top-K Grounded Semantic Chunks Retrieved Live from Infinia S3 */}
                   {m.role === 'assistant' && m.rag_sources && m.rag_sources.length > 0 && (

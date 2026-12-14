@@ -55,11 +55,22 @@ class RagQueryRequest(BaseModel):
     question: str
     top_k: int = 3
     history: List[Dict[str, str]] = []
-    max_tokens: int = 240
+    max_tokens: int = 450
     is_repeat_or_followup: bool = False
     cold_ttft_ms: Optional[float] = None
     previous_prompt_tokens: Optional[int] = None
     exact_messages: Optional[List[Dict[str, str]]] = None
+
+
+def _strip_think_tags(text: str) -> str:
+    """Remove Qwen3/reasoning <think>...</think> scratchpad blocks so only the crisp final answer is shown."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE)
+    # If a model started <think> and never closed it, strip up to end or keep anything after it
+    if "<think>" in cleaned.lower():
+        cleaned = re.sub(r"<think>[\s\S]*$", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
 
 
 def _ensure_rag_bucket(s3) -> bool:
@@ -361,16 +372,111 @@ def _build_suggested_questions(filename: str, chunks: List[Dict[str, Any]], sect
     return q_list[:3]
 
 
+_SUMMARY_INTENT_WORDS = {
+    "summarize", "summary", "overview", "takeaways", "highlights", "brief",
+    "describe", "explain", "main", "points", "about", "document", "report", "file", "pdf",
+}
+_BOILERPLATE_PHRASES = (
+    "forward-looking statements",
+    "table of contents",
+    "indicate by check mark",
+    "commission file number",
+    "exact name of registrant",
+    "securities exchange act",
+    "pursuant to section",
+    "large accelerated filer",
+    "shell company",
+)
+
+
+def _is_boilerplate_chunk(ch: Dict[str, Any]) -> bool:
+    txt_low = (ch.get("text", "") + " " + ch.get("section_title", "")).lower()
+    hits = sum(1 for phrase in _BOILERPLATE_PHRASES if phrase in txt_low)
+    return hits >= 1
+
+
 def _rank_chunks_hybrid(query: str, chunks: List[Dict[str, Any]], top_k: int = 3) -> List[Dict[str, Any]]:
     """
     Hybrid BM25 + TF-IDF Cosine (unigram + bigram) + Section Heading + Phrase Boost ranker.
-    Runs in <5 ms on CPU with zero GPU VRAM contention.
+    For broad summary/overview queries (e.g. 'Summarize the document?'), selects diverse,
+    information-dense chunks across the document while skipping legal/TOC boilerplate.
     """
     if not chunks:
         return []
 
+    k = max(1, min(5, int(top_k or 3)))
     q_lower = (query or "").strip().lower()
     q_terms = _tokenize_terms(query)
+    non_generic_terms = [t for t in q_terms if t not in _SUMMARY_INTENT_WORDS]
+
+    # Broad summary / overview intent (no specific topic keywords)
+    is_summary_query = (
+        any(w in q_lower for w in ("summarize", "summary", "overview", "takeaway", "highlight", "what is this", "main point"))
+        and len(non_generic_terms) <= 1
+    )
+
+    if is_summary_query and len(chunks) > k:
+        # Score chunks by information density (non-boilerplate, substantial length, business/financial signal)
+        candidates: List[Tuple[float, int, Dict[str, Any]]] = []
+        for idx, ch in enumerate(chunks):
+            txt = ch.get("text", "")
+            low = txt.lower()
+            words = ch.get("word_count", len(txt.split()))
+            if words < 45 or _is_boilerplate_chunk(ch):
+                continue
+            # Prefer overview/business/financial highlights with concrete figures or clear narrative
+            signal = 0.0
+            for kw in ("overview", "business", "revenue", "operating", "million", "billion", "members", "customers", "strategy", "growth", "results", "platform", "architecture", "summary", "highlights"):
+                if kw in low:
+                    signal += 1.2
+            # Reward concrete numbers (metrics, years, percentages, dollar amounts)
+            num_hits = len(re.findall(r"(\$[\d,\.]+|\d+(?:\.\d+)?%|\b202\d\b)", txt))
+            signal += min(4.0, num_hits * 0.5)
+            # Slight preference for earlier executive/business sections (first 35% of document)
+            pos_ratio = idx / max(1, len(chunks) - 1)
+            if 0.01 <= pos_ratio <= 0.40:
+                signal += 1.5
+            # Penalize dot-leader TOC lines or raw numeric tables
+            if txt.count("...") > 2 or (sum(c.isdigit() for c in txt) / max(1, len(txt))) > 0.25:
+                signal -= 3.0
+            candidates.append((signal, idx, ch))
+
+        if candidates:
+            candidates.sort(key=lambda item: item[0], reverse=True)
+            # Pick top-k diverse chunks spaced apart in the document
+            picked: List[Tuple[float, Dict[str, Any]]] = []
+            min_gap = max(2, len(chunks) // (k * 4))
+            for sc, idx, ch in candidates:
+                if all(abs(idx - p_idx) >= min_gap for _, p_idx, _ in [(x[0], x[1]["chunk_index"], x[1]) for x in picked]):
+                    picked.append((sc, ch))
+                    if len(picked) >= k:
+                        break
+            if len(picked) < k:
+                for sc, _, ch in candidates:
+                    if ch not in [p[1] for p in picked]:
+                        picked.append((sc, ch))
+                        if len(picked) >= k:
+                            break
+            max_sc = max(p[0] for p in picked) or 1.0
+            results: List[Dict[str, Any]] = []
+            for rank, (sc, ch) in enumerate(picked, start=1):
+                txt = ch.get("text", "")
+                snippet = (txt[:220].rsplit(" ", 1)[0] + "...") if len(txt) > 220 else txt
+                results.append({
+                    "rank": rank,
+                    "chunk_id": ch.get("chunk_id"),
+                    "s3_key": ch.get("s3_key"),
+                    "chunk_index": ch.get("chunk_index", 0),
+                    "section_title": ch.get("section_title", "Document"),
+                    "score_pct": int(round(min(96, max(72, 72 + (sc / max_sc) * 24)))),
+                    "word_count": ch.get("word_count", 0),
+                    "approx_tokens": ch.get("approx_tokens", 0),
+                    "matched_terms": (ch.get("keywords") or [])[:4],
+                    "snippet": snippet,
+                    "text": txt,
+                })
+            return results
+
     q_bigrams = [f"{q_terms[i]} {q_terms[i + 1]}" for i in range(len(q_terms) - 1)]
     q_vec = Counter(q_terms + q_bigrams)
 
@@ -730,7 +836,7 @@ def query_rag_document(req: RagQueryRequest):
             return None
 
     chunks: List[Dict[str, Any]] = []
-    with ThreadPoolExecutor(max_workers=min(8, len(chunk_keys))) as pool:
+    with ThreadPoolExecutor(max_workers=min(16, len(chunk_keys))) as pool:
         for ch in pool.map(_fetch_chunk, sorted(chunk_keys)):
             if ch:
                 chunks.append(ch)
@@ -758,10 +864,10 @@ def query_rag_document(req: RagQueryRequest):
             "role": "system",
             "content": (
                 f"[DDN Infinia Semantic RAG Session · Document: {doc_name}]\n"
-                f"You are a precise enterprise AI assistant grounded strictly in the Top-{len(top_sources)} "
+                f"You are a concise, executive-ready enterprise AI assistant grounded strictly in the Top-{len(top_sources)} "
                 f"semantic chunks retrieved live from DDN Infinia S3 bucket '{RAG_CHUNKS_BUCKET}'. "
-                f"Answer concisely and accurately using the provided chunks, and reference chunk numbers "
-                f"(e.g., [Chunk #1]) where helpful. If the answer is not in the retrieved chunks, say so honestly.\n\n"
+                f"Respond directly with a clear, well-structured answer (no internal reasoning or preamble) using the provided chunks, "
+                f"and cite chunk numbers (e.g., [Chunk #1]) inline. If the answer is not in the retrieved chunks, say so clearly.\n\n"
                 f"{grounded_context}"
             ),
         }
@@ -787,10 +893,11 @@ def query_rag_document(req: RagQueryRequest):
             json={
                 "model": model,
                 "messages": vllm_messages,
-                "max_tokens": max(32, min(req.max_tokens, 512)),
+                "max_tokens": max(64, min(req.max_tokens, 768)),
                 "temperature": 0.2,
                 "stream": True,
                 "stream_options": {"include_usage": True},
+                "chat_template_kwargs": {"enable_thinking": False},
             },
             stream=True,
             timeout=120,
@@ -871,8 +978,9 @@ def query_rag_document(req: RagQueryRequest):
         },
     )
 
+    clean_reply = _strip_think_tags("".join(reply_parts))
     return {
-        "reply": "".join(reply_parts).strip(),
+        "reply": clean_reply or "".join(reply_parts).strip(),
         "model": model,
         "ttft_ms": ttft_ms,
         "total_ms": total_ms,
