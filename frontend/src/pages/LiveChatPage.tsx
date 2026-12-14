@@ -3,13 +3,20 @@ import {
   Activity,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Cpu,
+  Database,
+  FileText,
   Info,
+  Layers,
   MessageSquare,
   RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
+  Trash2,
+  Upload,
   User,
   Zap,
 } from 'lucide-react';
@@ -95,6 +102,57 @@ const SCENARIOS: Scenario[] = [
   },
 ];
 
+interface RagSource {
+  rank: number;
+  chunk_id: string;
+  s3_key: string;
+  chunk_index: number;
+  section_title: string;
+  score_pct: number;
+  word_count: number;
+  approx_tokens: number;
+  matched_terms: string[];
+  snippet: string;
+  text: string;
+}
+
+interface RagDocumentManifest {
+  doc_id: string;
+  filename: string;
+  file_type: string;
+  pages?: number | null;
+  bucket: string;
+  prefix: string;
+  original_stored: boolean;
+  original_bytes: number;
+  extracted_chars: number;
+  extracted_words: number;
+  chunks_created: number;
+  sections_detected: number;
+  sections?: string[];
+  avg_words_per_chunk: number;
+  avg_tokens_per_chunk: number;
+  total_chunk_tokens: number;
+  chunk_storage_bytes: number;
+  extract_ms: number;
+  chunk_ms: number;
+  upload_ms: number;
+  total_index_ms: number;
+  chunks_per_sec: number;
+  strategy: string;
+  suggested_questions?: string[];
+  created_at: number;
+  chunks_preview?: {
+    chunk_id: string;
+    s3_key: string;
+    section_title: string;
+    word_count: number;
+    approx_tokens: number;
+    boundary_reason: string;
+    snippet: string;
+  }[];
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -116,8 +174,13 @@ interface ChatMessage {
   speedup_vs_cold?: number | null;
   background_load_running?: boolean;
   bucket?: string;
+  rag_sources?: RagSource[];
+  s3_retrieval_ms?: number;
+  chunks_scanned?: number;
+  top_k?: number;
 }
 
+const CUSTOM_RAG_SCENARIO_ID = 'custom-rag';
 const CHAT_STORAGE_KEY = 'liveops_live_chat_v1';
 
 function loadSavedChat() {
@@ -150,19 +213,57 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const [workloadState, setWorkloadState] = useState<any>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
+  // Semantic RAG Document Upload & Grounding state
+  const [ragDocs, setRagDocs] = useState<RagDocumentManifest[]>([]);
+  const [selectedDocId, setSelectedDocId] = useState<string>(saved?.selectedDocId || '');
+  const [ragTopK, setRagTopK] = useState<number>(saved?.ragTopK || 3);
+  const [ragUploading, setRagUploading] = useState(false);
+  const [ragLoadingDocs, setRagLoadingDocs] = useState(false);
+  const [showChunkInspector, setShowChunkInspector] = useState(false);
+  const [expandedSourceKey, setExpandedSourceKey] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isRagMode = scenarioId === CUSTOM_RAG_SCENARIO_ID;
   const scenario = SCENARIOS.find((s) => s.id === scenarioId) || SCENARIOS[0];
+  const activeRagDoc = ragDocs.find((d) => d.doc_id === selectedDocId) || null;
+
+  const refreshRagDocs = async (preferredDocId?: string) => {
+    setRagLoadingDocs(true);
+    try {
+      const res = await api.listRagDocuments();
+      const list: RagDocumentManifest[] = res.documents || [];
+      setRagDocs(list);
+      if (preferredDocId && list.some((d) => d.doc_id === preferredDocId)) {
+        setSelectedDocId(preferredDocId);
+      } else if (list.length > 0 && !list.some((d) => d.doc_id === selectedDocId)) {
+        setSelectedDocId(list[0].doc_id);
+      } else if (list.length === 0) {
+        setSelectedDocId('');
+      }
+    } catch {
+      // ignore initial list failure if backend warming up
+    } finally {
+      setRagLoadingDocs(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isRagMode) {
+      refreshRagDocs();
+    }
+  }, [isRagMode]);
 
   // Persist chat session across tab switches so navigating to Runtime Dashboard never resets the chat
   useEffect(() => {
     try {
       sessionStorage.setItem(
         CHAT_STORAGE_KEY,
-        JSON.stringify({ scenarioId, sessionSeed, messages, apiHistory, coldTtftMs })
+        JSON.stringify({ scenarioId, sessionSeed, messages, apiHistory, coldTtftMs, selectedDocId, ragTopK })
       );
     } catch {
       // ignore storage quota errors
     }
-  }, [scenarioId, sessionSeed, messages, apiHistory, coldTtftMs]);
+  }, [scenarioId, sessionSeed, messages, apiHistory, coldTtftMs, selectedDocId, ragTopK]);
 
   useEffect(() => {
     const poll = async () => {
@@ -193,10 +294,68 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     try {
       sessionStorage.setItem(
         CHAT_STORAGE_KEY,
-        JSON.stringify({ scenarioId: nextScenario, sessionSeed: nextSeed, messages: [], apiHistory: [], coldTtftMs: null })
+        JSON.stringify({
+          scenarioId: nextScenario,
+          sessionSeed: nextSeed,
+          messages: [],
+          apiHistory: [],
+          coldTtftMs: null,
+          selectedDocId,
+          ragTopK,
+        })
       );
     } catch {
       // ignore
+    }
+  };
+
+  const handleRagFileUpload = async (file: File | null) => {
+    if (!file || ragUploading) return;
+    setRagUploading(true);
+    setError('');
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = String(reader.result || '');
+          const commaIdx = result.indexOf(',');
+          resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+        };
+        reader.onerror = () => reject(new Error('Failed to read selected file.'));
+        reader.readAsDataURL(file);
+      });
+      const manifest: RagDocumentManifest = await api.uploadRagDocument({
+        filename: file.name,
+        content_base64: base64,
+        content_type: file.type || 'application/octet-stream',
+      });
+      setRagDocs((prev) => [manifest, ...prev.filter((d) => d.doc_id !== manifest.doc_id)]);
+      setSelectedDocId(manifest.doc_id);
+      setMessages([]);
+      setApiHistory([]);
+      setColdTtftMs(null);
+      setShowChunkInspector(false);
+    } catch (e: any) {
+      setError(e.message || 'Failed to chunk and upload document to Infinia S3.');
+    } finally {
+      setRagUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleDeleteRagDoc = async (docId: string) => {
+    try {
+      await api.deleteRagDocument(docId);
+      const remaining = ragDocs.filter((d) => d.doc_id !== docId);
+      setRagDocs(remaining);
+      if (selectedDocId === docId) {
+        setSelectedDocId(remaining[0]?.doc_id || '');
+        setMessages([]);
+        setApiHistory([]);
+        setColdTtftMs(null);
+      }
+    } catch (e: any) {
+      setError(e.message || 'Failed to delete indexed document chunks.');
     }
   };
 
@@ -216,23 +375,16 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   ) => {
     const q = questionText.trim();
     if (!q || sending) return;
+    if (isRagMode && !activeRagDoc) {
+      setError('Upload or select a semantically chunked document first to ask a grounded RAG question.');
+      return;
+    }
     setSending(true);
     setError('');
 
     const isRepeat = Boolean(opts?.isRepeatExact);
     const hasPriorTurn = apiHistory.length > 0;
     const isReuseExpected = isRepeat || Boolean(opts?.forceFollowUp) || hasPriorTurn;
-
-    // For exact repeat comparison (preset OR custom question), resend the exact same prompt messages
-    // so vLLM + LMCache gets a genuine 100% prefix KV cache hit.
-    const nextApiMessages =
-      isRepeat && opts?.exactApiMessages
-        ? opts.exactApiMessages
-        : isRepeat
-        ? [buildSystemMessage(), { role: 'user', content: q }]
-        : hasPriorTurn
-        ? [...apiHistory, { role: 'user', content: q }]
-        : [buildSystemMessage(), { role: 'user', content: q }];
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -243,7 +395,6 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     setCustomInput('');
 
     // Only compute apples-to-apples TTFT speedup multiplier on an EXACT re-run of the same question
-    // (never compare a brand-new question's TTFT against a different earlier turn).
     const baselineTtft = isRepeat
       ? opts?.compareAgainstTtftMs !== undefined
         ? opts.compareAgainstTtftMs
@@ -254,6 +405,66 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     const prevPromptTokens = prevAssistant?.prompt_tokens ?? null;
 
     try {
+      if (isRagMode && activeRagDoc) {
+        const res = await api.queryRagDocument({
+          doc_id: activeRagDoc.doc_id,
+          question: q,
+          top_k: ragTopK,
+          history: isRepeat ? [] : apiHistory,
+          max_tokens: 240,
+          is_repeat_or_followup: isRepeat,
+          cold_ttft_ms: baselineTtft,
+          previous_prompt_tokens: isRepeat ? prevPromptTokens : null,
+          exact_messages: isRepeat ? opts?.exactApiMessages : undefined,
+        });
+
+        if (!isRepeat && coldTtftMs === null && res.ttft_ms > 0) {
+          setColdTtftMs(res.ttft_ms);
+        }
+        if (!isRepeat) {
+          setApiHistory((prev) => [...prev, { role: 'user', content: q }, { role: 'assistant', content: res.reply }]);
+        }
+
+        const botMsg: ChatMessage = {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          displayText: res.reply || '(No text returned)',
+          sourceQuestion: q,
+          sourceApiMessages: res.used_messages,
+          ttft_ms: res.ttft_ms,
+          total_ms: res.total_ms,
+          tokens_per_sec: res.tokens_per_sec,
+          tokens_generated: res.tokens_generated,
+          prompt_tokens: res.prompt_tokens,
+          completion_tokens: res.completion_tokens,
+          total_tokens: res.total_tokens,
+          prefill_tokens_saved: res.prefill_tokens_saved,
+          prefill_tokens_computed: res.prefill_tokens_computed,
+          prefill_saved_pct: res.prefill_saved_pct,
+          cache_status: res.cache_status,
+          is_exact_repeat: isRepeat,
+          speedup_vs_cold: isRepeat ? res.speedup_vs_cold : null,
+          background_load_running: res.background_load_running,
+          bucket: res.bucket,
+          rag_sources: res.rag_sources || [],
+          s3_retrieval_ms: res.s3_retrieval_ms,
+          chunks_scanned: res.chunks_scanned,
+          top_k: res.top_k,
+        };
+        setMessages((prev) => [...prev, botMsg]);
+        return;
+      }
+
+      // Standard 3 Guided Scenarios flow (100% preserved as-is)
+      const nextApiMessages =
+        isRepeat && opts?.exactApiMessages
+          ? opts.exactApiMessages
+          : isRepeat
+          ? [buildSystemMessage(), { role: 'user', content: q }]
+          : hasPriorTurn
+          ? [...apiHistory, { role: 'user', content: q }]
+          : [buildSystemMessage(), { role: 'user', content: q }];
+
       const res = await api.sendLiveChat({
         messages: nextApiMessages,
         tenant_key: 'tenant_a',
@@ -379,18 +590,20 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
             <span>1-Click Guided Demo Scenarios · OR Type General Query</span>
           </div>
           <span className="font-mono text-[11px] text-slate-400">
-            Active Doc Session #{sessionSeed} · Bucket: liveops-kv-a
+            {isRagMode
+              ? `Semantic RAG · Chunks Bucket: liveops-rag-chunks (Raw Doc Not Stored)`
+              : `Active Doc Session #${sessionSeed} · Bucket: liveops-kv-a`}
           </span>
         </div>
 
         {/* Scenario Tabs */}
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {SCENARIOS.map((sc) => {
             const active = sc.id === scenarioId;
             return (
               <button
                 key={sc.id}
-                disabled={sending}
+                disabled={sending || ragUploading}
                 onClick={() => resetConversation(sc.id)}
                 className={`rounded-lg border p-3 text-left transition ${
                   active
@@ -405,52 +618,272 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
               </button>
             );
           })}
-        </div>
 
-        {/* One-Click Step Buttons */}
-        <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+          {/* 4th Card: Upload Your Own Document → Semantic Chunking in Infinia S3 */}
           <button
-            disabled={sending || !vllmRunning}
-            onClick={() => sendPrompt(scenario.initialQuestion)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
+            disabled={sending || ragUploading}
+            onClick={() => resetConversation(CUSTOM_RAG_SCENARIO_ID)}
+            className={`rounded-lg border p-3 text-left transition ${
+              isRagMode
+                ? 'border-blue-500 bg-blue-50/70 ring-1 ring-blue-500/30'
+                : 'border-dashed border-blue-300 bg-blue-50/25 hover:bg-blue-50/60'
+            }`}
           >
-            <Zap className="h-3.5 w-3.5" />
-            1. Ask Initial Question (Cold Prefill)
-          </button>
-
-          <button
-            disabled={sending || !vllmRunning || !hasStarted}
-            onClick={() => sendPrompt(scenario.followUp1, { forceFollowUp: true })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-            2. Follow-Up #1 (Reuse Cached KV)
-          </button>
-
-          <button
-            disabled={sending || !vllmRunning || !hasStarted}
-            onClick={() => sendPrompt(scenario.followUp2, { forceFollowUp: true })}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
-          >
-            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-            3. Follow-Up #2 (Reuse Cached KV)
-          </button>
-
-          <button
-            disabled={sending || !vllmRunning || !lastAssistantMsg}
-            onClick={() =>
-              sendPrompt(lastAssistantMsg?.sourceQuestion || scenario.initialQuestion, {
-                isRepeatExact: true,
-                exactApiMessages: lastAssistantMsg?.sourceApiMessages,
-                compareAgainstTtftMs: lastAssistantMsg?.ttft_ms ?? coldTtftMs,
-              })
-            }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 transition"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Re-run Last Question (Test KV Hit)
+            <div className={`flex items-center gap-1.5 text-xs font-semibold ${isRagMode ? 'text-blue-800' : 'text-blue-700'}`}>
+              <Upload className="h-3.5 w-3.5" />
+              Upload Your Doc (Infinia RAG)
+            </div>
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              Semantic chunks only in Infinia S3 · Top-K grounded chat
+            </div>
           </button>
         </div>
+
+        {/* Conditional Action Row: Standard 3 Scenarios (untouched) OR Semantic RAG Indexing Panel */}
+        {!isRagMode ? (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+            <button
+              disabled={sending || !vllmRunning}
+              onClick={() => sendPrompt(scenario.initialQuestion)}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              1. Ask Initial Question (Cold Prefill)
+            </button>
+
+            <button
+              disabled={sending || !vllmRunning || !hasStarted}
+              onClick={() => sendPrompt(scenario.followUp1, { forceFollowUp: true })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              2. Follow-Up #1 (Reuse Cached KV)
+            </button>
+
+            <button
+              disabled={sending || !vllmRunning || !hasStarted}
+              onClick={() => sendPrompt(scenario.followUp2, { forceFollowUp: true })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+              3. Follow-Up #2 (Reuse Cached KV)
+            </button>
+
+            <button
+              disabled={sending || !vllmRunning || !lastAssistantMsg}
+              onClick={() =>
+                sendPrompt(lastAssistantMsg?.sourceQuestion || scenario.initialQuestion, {
+                  isRepeatExact: true,
+                  exactApiMessages: lastAssistantMsg?.sourceApiMessages,
+                  compareAgainstTtftMs: lastAssistantMsg?.ttft_ms ?? coldTtftMs,
+                })
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:opacity-40 transition"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-run Last Question (Test KV Hit)
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3 border-t border-slate-100 pt-3">
+            {/* Upload Bar + Indexed Document Selector + Top-K Control */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.txt,.md,.csv,.json,.log,.yaml,.yml"
+                className="hidden"
+                onChange={(e) => handleRagFileUpload(e.target.files?.[0] || null)}
+              />
+              <button
+                type="button"
+                disabled={ragUploading || sending}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-50 transition"
+              >
+                <Upload className={`h-3.5 w-3.5 ${ragUploading ? 'animate-bounce' : ''}`} />
+                {ragUploading ? 'Chunking & Uploading to Infinia...' : 'Upload Document (.pdf, .docx, .txt, .md)'}
+              </button>
+
+              {ragDocs.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={selectedDocId}
+                    disabled={ragUploading || sending}
+                    onChange={(e) => {
+                      setSelectedDocId(e.target.value);
+                      setMessages([]);
+                      setApiHistory([]);
+                      setColdTtftMs(null);
+                    }}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none"
+                  >
+                    {ragDocs.map((d) => (
+                      <option key={d.doc_id} value={d.doc_id}>
+                        {d.filename} ({d.chunks_created} chunks · {d.total_index_ms} ms)
+                      </option>
+                    ))}
+                  </select>
+                  {activeRagDoc && (
+                    <button
+                      type="button"
+                      title="Delete indexed chunks from Infinia S3"
+                      onClick={() => handleDeleteRagDoc(activeRagDoc.doc_id)}
+                      className="rounded-lg border border-slate-200 bg-white p-2 text-slate-400 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Top-K Grounding Selector */}
+              <div className="ml-auto flex items-center gap-1.5 text-xs">
+                <span className="font-medium text-slate-500">Grounded Retrieval:</span>
+                {[2, 3].map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setRagTopK(k)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-semibold transition ${
+                      ragTopK === k
+                        ? 'bg-blue-600 text-white shadow-2xs'
+                        : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    Top-{k} Chunks
+                  </button>
+                ))}
+                {onNavigate && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('explorer')}
+                    className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 transition"
+                    title="Inspect stored semantic chunk JSON objects & ddn:* tags in Infinia Explorer"
+                  >
+                    <Database className="h-3 w-3 text-blue-600" /> Explorer
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Live Indexing / Chunking / Upload Numbers Card */}
+            {activeRagDoc ? (
+              <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50/70 via-slate-50/70 to-emerald-50/50 p-3 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs">
+                    <FileText className="h-4 w-4 text-blue-600" />
+                    <span className="font-semibold text-slate-900">{activeRagDoc.filename}</span>
+                    <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                      Chunks Only in Infinia S3 · Raw Doc Not Stored
+                    </span>
+                    <span className="rounded-full border border-blue-200 bg-white px-2 py-0.5 font-mono text-[10px] text-blue-700">
+                      {activeRagDoc.bucket}/{activeRagDoc.prefix}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowChunkInspector((v) => !v)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900"
+                  >
+                    <Layers className="h-3 w-3" />
+                    {showChunkInspector ? 'Hide' : 'Inspect'} {activeRagDoc.chunks_created} Semantic Chunks
+                    {showChunkInspector ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                  </button>
+                </div>
+
+                {/* 5 Clean Indexing / Chunking / Upload KPI Tiles */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Semantic Chunks</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">
+                      {activeRagDoc.chunks_created}
+                      <span className="ml-1 text-[10px] font-normal text-slate-500">
+                        ({activeRagDoc.sections_detected} sec)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Avg Chunk Size</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">
+                      {activeRagDoc.avg_words_per_chunk}w
+                      <span className="ml-1 text-[10px] font-normal text-slate-500">
+                        ~{activeRagDoc.avg_tokens_per_chunk} tok
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Extract + Chunk</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-slate-900">
+                      {(activeRagDoc.extract_ms + activeRagDoc.chunk_ms).toFixed(1)} ms
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Infinia S3 Upload</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-blue-700">
+                      {activeRagDoc.upload_ms} ms
+                      <span className="ml-1 text-[10px] font-normal text-slate-500">
+                        ({activeRagDoc.chunks_per_sec}/s)
+                      </span>
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-200/80 bg-white px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-wide text-slate-400">Total Indexing</div>
+                    <div className="mt-0.5 font-mono text-sm font-bold text-emerald-700">
+                      {activeRagDoc.total_index_ms} ms
+                      <span className="ml-1 text-[10px] font-normal text-slate-500">
+                        ({(activeRagDoc.chunk_storage_bytes / 1024).toFixed(1)} KB)
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Collapsible Semantic Chunk Preview List */}
+                {showChunkInspector && activeRagDoc.chunks_preview && activeRagDoc.chunks_preview.length > 0 && (
+                  <div className="max-h-44 overflow-y-auto rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+                    {activeRagDoc.chunks_preview.map((ch) => (
+                      <div key={ch.chunk_id} className="px-3 py-2 text-[11px] space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-blue-700">{ch.chunk_id}</span>
+                          <span className="font-semibold text-slate-800">{ch.section_title}</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600">
+                            {ch.word_count}w · ~{ch.approx_tokens} tok · {ch.boundary_reason}
+                          </span>
+                          <span className="ml-auto font-mono text-[10px] text-slate-400">{ch.s3_key}</span>
+                        </div>
+                        <p className="text-slate-600 line-clamp-2">{ch.snippet}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Auto-Generated 1-Click Starter Questions for the Uploaded Doc */}
+                {activeRagDoc.suggested_questions && activeRagDoc.suggested_questions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span className="text-[11px] font-semibold text-slate-500">Try asking:</span>
+                    {activeRagDoc.suggested_questions.map((sq, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={sending || !vllmRunning}
+                        onClick={() => sendPrompt(sq)}
+                        className="rounded-lg border border-blue-200 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-40 transition text-left"
+                      >
+                        {sq}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-3 text-xs text-slate-500">
+                {ragLoadingDocs
+                  ? 'Checking Infinia S3 bucket liveops-rag-chunks for indexed documents...'
+                  : 'Upload any PDF, DOCX, TXT, or Markdown file above. It will be split into intelligent semantic chunks and stored as JSON chunk objects inside Infinia S3 (liveops-rag-chunks) without storing the raw document.'}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {error && (
@@ -489,7 +922,15 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                 Ready to query live {shortModelName} on DDN Infinia
               </p>
               <p className="max-w-lg text-xs text-slate-500">
-                Click <strong>"1. Ask Initial Question (Cold Prefill)"</strong> above to process the enterprise document and offload its KV blocks to Infinia, then click <strong>Follow-Up #1</strong> or <strong>Re-run Same Question</strong> to see real KV-cache reuse — or type any custom question below.
+                {isRagMode ? (
+                  <>
+                    Upload a document above to split it into <strong>semantic chunks stored in Infinia S3</strong> (original file not stored), then ask any question below to see <strong>Top-{ragTopK} grounded chunks</strong> retrieved live from Infinia.
+                  </>
+                ) : (
+                  <>
+                    Click <strong>"1. Ask Initial Question (Cold Prefill)"</strong> above to process the enterprise document and offload its KV blocks to Infinia, then click <strong>Follow-Up #1</strong> or <strong>Re-run Same Question</strong> to see real KV-cache reuse — or type any custom question below.
+                  </>
+                )}
               </p>
             </div>
           ) : (
@@ -508,6 +949,73 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                   }`}
                 >
                   <div className="whitespace-pre-wrap leading-relaxed">{m.displayText}</div>
+
+                  {/* Top-K Grounded Semantic Chunks Retrieved Live from Infinia S3 */}
+                  {m.role === 'assistant' && m.rag_sources && m.rag_sources.length > 0 && (
+                    <div className="rounded-lg border border-blue-200/80 bg-blue-50/40 p-2.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                        <div className="flex items-center gap-1.5 font-semibold text-blue-900">
+                          <Layers className="h-3.5 w-3.5 text-blue-600" />
+                          <span>
+                            Grounded in Top-{m.rag_sources.length} Semantic Chunks from Infinia S3
+                          </span>
+                        </div>
+                        <span className="font-mono text-[10px] text-blue-700">
+                          {m.bucket || 'liveops-rag-chunks'} · {m.chunks_scanned} chunks scanned ·{' '}
+                          <strong>{m.s3_retrieval_ms} ms</strong> S3 read
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        {m.rag_sources.map((src) => {
+                          const expandId = `${m.id}-${src.chunk_id}`;
+                          const isOpen = expandedSourceKey === expandId;
+                          return (
+                            <div
+                              key={src.chunk_id}
+                              className="rounded-md border border-slate-200/90 bg-white px-2.5 py-2 text-[11px] space-y-1"
+                            >
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                  #{src.rank}
+                                </span>
+                                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                                  {src.score_pct}% match
+                                </span>
+                                <span className="font-semibold text-slate-800">{src.section_title}</span>
+                                <span className="font-mono text-[10px] text-slate-400">
+                                  {src.s3_key} · {src.word_count}w
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSourceKey(isOpen ? null : expandId)}
+                                  className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 hover:text-blue-800"
+                                >
+                                  {isOpen ? 'Less' : 'Full chunk'}
+                                  {isOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+                                </button>
+                              </div>
+                              <p className="text-slate-600 leading-relaxed whitespace-pre-wrap">
+                                {isOpen ? src.text : src.snippet}
+                              </p>
+                              {src.matched_terms && src.matched_terms.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                  <span className="text-[10px] text-slate-400">Matched:</span>
+                                  {src.matched_terms.map((term) => (
+                                    <span
+                                      key={term}
+                                      className="rounded bg-blue-50 border border-blue-100 px-1.5 py-0.2 font-mono text-[10px] text-blue-700"
+                                    >
+                                      {term}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Real Per-Message Telemetry Strip */}
                   {m.role === 'assistant' && (
@@ -654,9 +1162,13 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
             disabled={sending || !vllmRunning}
             onChange={(e) => setCustomInput(e.target.value)}
             placeholder={
-              vllmRunning
-                ? 'Or type any live question from the audience and press Enter...'
-                : 'Start the vLLM Server (:11010) on Inference Workloads to enable live chat...'
+              !vllmRunning
+                ? 'Start the vLLM Server (:11010) on Inference Workloads to enable live chat...'
+                : isRagMode
+                ? activeRagDoc
+                  ? `Ask a grounded question about "${activeRagDoc.filename}" (retrieves Top-${ragTopK} chunks from Infinia S3)...`
+                  : 'Upload or select a document above to start Top-K grounded RAG chat...'
+                : 'Or type any live question from the audience and press Enter...'
             }
             className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-50"
           />
