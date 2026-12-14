@@ -141,27 +141,6 @@ export const api = {
     scenario_title?: string;
   }) => req<any>('/workloads/chat', { method: 'POST', body: JSON.stringify(payload) }),
 
-  listRagDocuments: () => req<any>('/rag/documents'),
-  uploadRagDocument: (payload: {
-    filename: string;
-    content_base64: string;
-    content_type?: string;
-    chunk_target_chars?: number;
-  }) => req<any>('/rag/upload', { method: 'POST', body: JSON.stringify(payload) }),
-  deleteRagDocument: (doc_id: string) =>
-    req<any>(`/rag/documents/${encodeURIComponent(doc_id)}`, { method: 'DELETE' }),
-  queryRagDocument: (payload: {
-    doc_id: string;
-    question: string;
-    top_k?: number;
-    history?: { role: string; content: string }[];
-    max_tokens?: number;
-    is_repeat_or_followup?: boolean;
-    cold_ttft_ms?: number | null;
-    previous_prompt_tokens?: number | null;
-    exact_messages?: { role: string; content: string }[];
-  }) => req<any>('/rag/query', { method: 'POST', body: JSON.stringify(payload) }),
-
   getCheckpoints: () => req<{ disclaimer: string; runs: CheckpointRun[] }>('/checkpoints'),
   runCheckpoint: (tenant_key = 'tenant_a') =>
     req<CheckpointRun>('/checkpoints/run', { method: 'POST', body: JSON.stringify({ tenant_key }) }),
