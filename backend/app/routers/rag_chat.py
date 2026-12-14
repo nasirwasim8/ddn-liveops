@@ -40,7 +40,53 @@ _STOPWORDS = {
     "them", "then", "there", "these", "they", "this", "those", "to", "too", "under",
     "up", "us", "very", "was", "we", "were", "what", "when", "where", "which", "who",
     "why", "will", "with", "would", "you", "your",
+    # Query filler words that should never hijack retrieval on large documents
+    "based", "document", "report", "file", "pdf", "page", "according", "mentioned",
+    "please", "tell", "give", "show", "find", "list", "many", "much", "number", "total",
 }
+
+_QUERY_SYNONYMS: Dict[str, List[str]] = {
+    "subscriber": ["member", "members", "membership", "memberships", "paid", "subscribers"],
+    "subscribers": ["member", "members", "membership", "memberships", "paid", "subscriber"],
+    "customer": ["customers", "member", "members", "client", "clients", "user", "users"],
+    "customers": ["customer", "member", "members", "client", "clients", "user", "users"],
+    "revenue": ["revenues", "sales", "income", "earnings"],
+    "revenues": ["revenue", "sales", "income", "earnings"],
+    "profit": ["income", "earnings", "margin", "operating"],
+    "employee": ["employees", "workforce", "headcount", "personnel", "staff"],
+    "employees": ["employee", "workforce", "headcount", "personnel", "staff"],
+    "cost": ["costs", "expense", "expenses", "spending"],
+    "costs": ["cost", "expense", "expenses", "spending"],
+    "debt": ["borrowings", "notes", "liabilities", "credit"],
+    "cash": ["liquidity", "equivalents", "free"],
+    "growth": ["increase", "increased", "expansion", "grew"],
+    "risk": ["risks", "uncertainty", "challenges", "threats"],
+    "risks": ["risk", "uncertainty", "challenges", "threats"],
+}
+
+
+def _expand_query_terms(terms: List[str]) -> List[str]:
+    expanded: List[str] = []
+    for t in terms:
+        expanded.append(t)
+        # Simple singular/plural stem
+        if t.endswith("ies") and len(t) > 4:
+            expanded.append(t[:-3] + "y")
+        elif t.endswith("s") and len(t) > 3 and not t.endswith("ss"):
+            expanded.append(t[:-1])
+        else:
+            expanded.append(t + "s")
+        # Domain synonym expansion
+        if t in _QUERY_SYNONYMS:
+            expanded.extend(_QUERY_SYNONYMS[t])
+    # Deduplicate preserving order
+    seen = set()
+    out = []
+    for x in expanded:
+        if x not in seen:
+            seen.add(x)
+            out.append(x)
+    return out
 
 
 class RagUploadRequest(BaseModel):
@@ -404,10 +450,11 @@ def _rank_chunks_hybrid(query: str, chunks: List[Dict[str, Any]], top_k: int = 3
     if not chunks:
         return []
 
-    k = max(1, min(5, int(top_k or 3)))
+    k = max(1, min(8, int(top_k or 5)))
     q_lower = (query or "").strip().lower()
-    q_terms = _tokenize_terms(query)
-    non_generic_terms = [t for t in q_terms if t not in _SUMMARY_INTENT_WORDS]
+    raw_q_terms = _tokenize_terms(query)
+    q_terms = _expand_query_terms(raw_q_terms)
+    non_generic_terms = [t for t in raw_q_terms if t not in _SUMMARY_INTENT_WORDS]
 
     # Broad summary / overview intent (no specific topic keywords)
     is_summary_query = (
@@ -543,7 +590,7 @@ def _rank_chunks_hybrid(query: str, chunks: List[Dict[str, Any]], top_k: int = 3
         scored.append((raw_score, sorted(matched_terms)[:6], ch))
 
     scored.sort(key=lambda item: item[0], reverse=True)
-    top_items = scored[: max(1, min(5, int(top_k or 3)))]
+    top_items = scored[:k]
     max_score = max(item[0] for item in top_items) or 1.0
 
     results: List[Dict[str, Any]] = []
@@ -843,18 +890,13 @@ def query_rag_document(req: RagQueryRequest):
 
     s3_retrieval_ms = round((time.perf_counter() - t_ret) * 1000.0, 2)
 
-    # 2. Rank Top-K (2-3) chunks
-    top_k = max(1, min(5, int(req.top_k or 3)))
+    # 2. Rank Top-K chunks (retrieve at least 5 high-signal excerpts for accurate grounding on large docs)
+    top_k = max(5, min(8, int(req.top_k or 5)))
     top_sources = _rank_chunks_hybrid(req.question, chunks, top_k=top_k)
 
-    # 3. Build grounded messages for vLLM (preserve exact_messages for exact re-run KV cache hit test)
+    # 3. Build grounded messages for vLLM (clean natural excerpts, NO [Chunk #N] labels)
     doc_name = manifest.get("filename") or req.doc_id
-    context_blocks = []
-    for src in top_sources:
-        context_blocks.append(
-            f"[Chunk #{src['rank']} | {src['chunk_id']} | Section: {src['section_title']} | Relevance: {src['score_pct']}%]\n"
-            f"{src['text']}"
-        )
+    context_blocks = [src["text"] for src in top_sources if src.get("text")]
     grounded_context = "\n\n---\n\n".join(context_blocks)
 
     if req.exact_messages:
@@ -863,11 +905,15 @@ def query_rag_document(req: RagQueryRequest):
         system_msg = {
             "role": "system",
             "content": (
-                f"[DDN Infinia Semantic RAG Session · Document: {doc_name}]\n"
-                f"You are a concise, executive-ready enterprise AI assistant grounded strictly in the Top-{len(top_sources)} "
-                f"semantic chunks retrieved live from DDN Infinia S3 bucket '{RAG_CHUNKS_BUCKET}'. "
-                f"Respond directly with a clear, well-structured answer (no internal reasoning or preamble) using the provided chunks, "
-                f"and cite chunk numbers (e.g., [Chunk #1]) inline. If the answer is not in the retrieved chunks, say so clearly.\n\n"
+                f"[DDN Infinia Document Intelligence Session · Document: {doc_name}]\n"
+                f"You are a concise, executive-ready enterprise AI assistant answering questions using the document excerpts below, "
+                f"retrieved live from DDN Infinia S3.\n"
+                f"Rules:\n"
+                f"- Answer directly, naturally, and accurately based on the excerpts below.\n"
+                f"- NEVER mention chunk numbers, '[Chunk #1]', '[Chunk #2]', or phrases like 'in the provided chunks'. "
+                f"Refer to the document naturally (e.g., 'According to the document...').\n"
+                f"- Do not output internal reasoning or preamble.\n"
+                f"- If a specific figure or fact is not present in the excerpts, state clearly that it is not specified in the retrieved sections of the document.\n\n"
                 f"{grounded_context}"
             ),
         }

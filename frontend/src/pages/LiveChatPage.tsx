@@ -235,7 +235,6 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
   const [ragUploading, setRagUploading] = useState(false);
   const [ragLoadingDocs, setRagLoadingDocs] = useState(false);
   const [showChunkInspector, setShowChunkInspector] = useState(false);
-  const [expandedSourceKey, setExpandedSourceKey] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const isRagMode = scenarioId === CUSTOM_RAG_SCENARIO_ID;
@@ -967,73 +966,6 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                     {m.role === 'assistant' ? renderFormattedChatText(m.displayText) : m.displayText}
                   </div>
 
-                  {/* Top-K Grounded Semantic Chunks Retrieved Live from Infinia S3 */}
-                  {m.role === 'assistant' && m.rag_sources && m.rag_sources.length > 0 && (
-                    <div className="rounded-lg border border-blue-200/80 bg-blue-50/40 p-2.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <div className="flex items-center gap-1.5 font-semibold text-blue-900">
-                          <Layers className="h-3.5 w-3.5 text-blue-600" />
-                          <span>
-                            Grounded in Top-{m.rag_sources.length} Semantic Chunks from Infinia S3
-                          </span>
-                        </div>
-                        <span className="font-mono text-[10px] text-blue-700">
-                          {m.bucket || 'liveops-rag-chunks'} · {m.chunks_scanned} chunks scanned ·{' '}
-                          <strong>{m.s3_retrieval_ms} ms</strong> S3 read
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-1 gap-1.5">
-                        {m.rag_sources.map((src) => {
-                          const expandId = `${m.id}-${src.chunk_id}`;
-                          const isOpen = expandedSourceKey === expandId;
-                          return (
-                            <div
-                              key={src.chunk_id}
-                              className="rounded-md border border-slate-200/90 bg-white px-2.5 py-2 text-[11px] space-y-1"
-                            >
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="inline-flex items-center rounded bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
-                                  #{src.rank}
-                                </span>
-                                <span className="inline-flex items-center rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
-                                  {src.score_pct}% match
-                                </span>
-                                <span className="font-semibold text-slate-800">{src.section_title}</span>
-                                <span className="font-mono text-[10px] text-slate-400">
-                                  {src.s3_key} · {src.word_count}w
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedSourceKey(isOpen ? null : expandId)}
-                                  className="ml-auto inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-600 hover:text-blue-800"
-                                >
-                                  {isOpen ? 'Less' : 'Full chunk'}
-                                  {isOpen ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                                </button>
-                              </div>
-                              <p className="text-slate-600 leading-relaxed whitespace-pre-wrap">
-                                {isOpen ? src.text : src.snippet}
-                              </p>
-                              {src.matched_terms && src.matched_terms.length > 0 && (
-                                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                                  <span className="text-[10px] text-slate-400">Matched:</span>
-                                  {src.matched_terms.map((term) => (
-                                    <span
-                                      key={term}
-                                      className="rounded bg-blue-50 border border-blue-100 px-1.5 py-0.2 font-mono text-[10px] text-blue-700"
-                                    >
-                                      {term}
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Real Per-Message Telemetry Strip */}
                   {m.role === 'assistant' && (
                     <div className="space-y-2 border-t border-slate-100 pt-2">
@@ -1183,8 +1115,8 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                 ? 'Start the vLLM Server (:11010) on Inference Workloads to enable live chat...'
                 : isRagMode
                 ? activeRagDoc
-                  ? `Ask a grounded question about "${activeRagDoc.filename}" (retrieves Top-${ragTopK} chunks from Infinia S3)...`
-                  : 'Upload or select a document above to start Top-K grounded RAG chat...'
+                  ? `Ask any question about "${activeRagDoc.filename}" grounded on Infinia S3 chunks...`
+                  : 'Upload or select a document above to start RAG chat...'
                 : 'Or type any live question from the audience and press Enter...'
             }
             className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-sm text-slate-800 focus:border-blue-500 focus:bg-white focus:outline-none disabled:opacity-50"
