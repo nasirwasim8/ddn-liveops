@@ -25,7 +25,7 @@ from pydantic import BaseModel
 from app.core.config import get_s3_client, get_tenant_config
 from app.core.metrics_store import metrics_store
 from app.services.load_generator import load_manager
-from app.services.vllm_manager import vllm_manager
+from app.services.workload_manager import get_vllm_status
 
 router = APIRouter()
 
@@ -692,7 +692,7 @@ def query_rag_document(req: RagQueryRequest):
     KV-cache reuse, and Top-K source citation telemetry.
     """
     tcfg = get_tenant_config("tenant_a")
-    st = vllm_manager.status("tenant_a")
+    st = get_vllm_status("tenant_a")
     if st.get("status") != "running":
         raise HTTPException(
             status_code=400,
