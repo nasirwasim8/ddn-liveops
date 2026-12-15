@@ -260,7 +260,7 @@ def seed_tagged_assets():
     total_ms = round((time.perf_counter() - t_all) * 1000.0, 2)
     total_tags = sum(r["tags_written"] for r in results)
     metrics_store.record_event(
-        category="admin",
+        category="tags",
         label=f"Unlimited Tags: Seeded 3 AI assets ({total_tags} tags) in {TAGS_BUCKET}",
         tenant="tenant_a",
         duration_ms=total_ms,
@@ -301,6 +301,15 @@ def upload_tagged_file(req: UploadTaggedFileRequest):
     s3.put_object(Bucket=TAGS_BUCKET, Key=key, Body=raw_bytes, ContentType=req.content_type)
     put_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
+    metrics_store.record_event(
+        category="tags",
+        label=f"Tags Upload: {safe_name} ({asset_type}) → {TAGS_BUCKET} ({put_ms} ms)",
+        tenant="tenant_a",
+        duration_ms=put_ms,
+        status="success",
+        details={"bucket": TAGS_BUCKET, "key": key, "size": len(raw_bytes)},
+    )
+
     return {
         "status": "uploaded",
         "bucket": TAGS_BUCKET,
@@ -333,6 +342,14 @@ def upload_clean_sample(req: SeedSampleRequest):
         ContentType=asset["content_type"],
     )
     put_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    metrics_store.record_event(
+        category="tags",
+        label=f"Tags Sample Upload: {asset['key']} ({asset['asset_type']}) → {TAGS_BUCKET} ({put_ms} ms)",
+        tenant="tenant_a",
+        duration_ms=put_ms,
+        status="success",
+        details={"bucket": TAGS_BUCKET, "key": asset["key"]},
+    )
     return {
         "status": "uploaded",
         "bucket": TAGS_BUCKET,
@@ -480,7 +497,7 @@ def compare_aws_vs_ddn_tags(req: CompareWriteRequest):
     }
 
     metrics_store.record_event(
-        category="admin",
+        category="tags",
         label=f"Tags Showdown (+{n} tags on {req.key.split('/')[-1]}): AWS {aws_result['status'].upper()} vs Infinia PASS ({ddn_only_count} total, {ddn_put_ms} ms)",
         tenant="tenant_a",
         duration_ms=ddn_put_ms,
@@ -506,6 +523,14 @@ def aws_add_bulk_tags(req: CompareWriteRequest):
     try:
         s3.put_object_tagging(Bucket=TAGS_BUCKET, Key=req.key, Tagging={"TagSet": aws_tagset})
         aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        metrics_store.record_event(
+            category="tags",
+            label=f"Tags AWS S3 Test (+{n} tags on {req.key.split('/')[-1]}): PASS ({aws_ms} ms)",
+            tenant="tenant_a",
+            duration_ms=aws_ms,
+            status="success",
+            details={"key": req.key, "tags_attempted": n, "aws_status": "passed"},
+        )
         return {
             "key": req.key,
             "aws": {
@@ -521,6 +546,14 @@ def aws_add_bulk_tags(req: CompareWriteRequest):
         aws_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         err = exc.response.get("Error", {})
         http_code = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 400)
+        metrics_store.record_event(
+            category="tags",
+            label=f"Tags AWS S3 Limit Proof (+{n} tags on {req.key.split('/')[-1]}): HTTP {http_code} Rejected ({aws_ms} ms)",
+            tenant="tenant_a",
+            duration_ms=aws_ms,
+            status="success",
+            details={"key": req.key, "tags_attempted": n, "aws_status": "rejected", "http_status": http_code},
+        )
         return {
             "key": req.key,
             "aws": {
@@ -624,7 +657,7 @@ def add_bulk_ddn_tags(req: AddBulkTagsRequest):
 
     verified = _get_tags_with_headers(s3, TAGS_BUCKET, req.key, unlimited=True)
     metrics_store.record_event(
-        category="admin",
+        category="tags",
         label=f"Unlimited Tags: Added +{len(new_tags)} ddn: tags to {req.key} (total {verified['count']})",
         tenant="tenant_a",
         duration_ms=put_ms,
@@ -715,6 +748,15 @@ def search_objects_by_tags(
             )
 
     search_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    if query:
+        metrics_store.record_event(
+            category="tags",
+            label=f"Tags Search '{query}': {len(matches)}/{len(objs)} assets matched ({search_ms} ms)",
+            tenant="tenant_a",
+            duration_ms=search_ms,
+            status="success",
+            details={"query": query, "match_count": len(matches), "scanned_objects": len(objs)},
+        )
     return {
         "bucket": TAGS_BUCKET,
         "query": query,
@@ -738,4 +780,12 @@ def reset_tags_bucket():
     keys = [{"Key": o["Key"]} for o in resp.get("Contents", [])]
     if keys:
         s3.delete_objects(Bucket=TAGS_BUCKET, Delete={"Objects": keys, "Quiet": True})
+    metrics_store.record_event(
+        category="tags",
+        label=f"Tags Reset: Cleared {len(keys)} objects from {TAGS_BUCKET}",
+        tenant="tenant_a",
+        duration_ms=0.0,
+        status="success",
+        details={"bucket": TAGS_BUCKET, "deleted": len(keys)},
+    )
     return {"status": "cleared", "bucket": TAGS_BUCKET, "deleted": len(keys)}
