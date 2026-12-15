@@ -483,6 +483,25 @@ export default function WorkloadsPage() {
                   </div>
                   {worker.kv_summary && worker.kv_summary.turns_total > 0 && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 text-[10.5px] text-slate-700">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${
+                          worker.running
+                            ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                      >
+                        <span className="relative flex h-2 w-2">
+                          {worker.running && (
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
+                          )}
+                          <span
+                            className={`relative inline-flex h-2 w-2 rounded-full ${
+                              worker.running ? 'bg-rose-600' : 'bg-slate-400'
+                            }`}
+                          />
+                        </span>
+                        {worker.running ? 'Live' : 'Paused'}
+                      </span>
                       <span>
                         <strong className="text-emerald-800">KV Reused:</strong>{' '}
                         <span className="font-mono font-semibold text-emerald-700">
