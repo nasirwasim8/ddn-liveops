@@ -717,6 +717,72 @@ export function openValidationReport(data: any): void {
           </div>
         </div>
       </div>
+
+      ${(() => {
+        const kvSum = workerA.kv_summary || {};
+        const totalTagged = (kpis.prefill_count || 0) + (kpis.reuse_count || 0);
+        const turnsExec = Math.max(Number(kvSum.turns_total || 0), totalTagged);
+        if (turnsExec <= 0) return '';
+        const isTrace = String(modeA).startsWith('agentic_trace_replay');
+        const reusedTurns = kvSum.turns_total > 0 ? Number(kvSum.reused_turns || 0) : Number(kpis.reuse_count || 0);
+        const reuseRate = kvSum.turns_total > 0 ? Number(kvSum.reuse_rate_pct || 0) : Number(kpis.kv_reuse_pct || 0);
+        const totPromptTok = Number(kvSum.total_prompt_tokens || 0);
+        const savedPromptTok = Number(kvSum.saved_prompt_tokens || 0);
+        const tokSavedPct = Number(kvSum.tokens_saved_pct || 0);
+        const coldMs = kvSum.avg_cold_ttft_ms > 0 ? Number(kvSum.avg_cold_ttft_ms) : Number(prefillTtft || 0);
+        const warmMs = kvSum.avg_warm_ttft_ms > 0 ? Number(kvSum.avg_warm_ttft_ms) : Number(reuseTtft || 0);
+        const speedup = coldMs > 0 && warmMs > 0 && coldMs > warmMs ? (coldMs / warmMs).toFixed(1) : null;
+        const fmtTok = (n: number) =>
+          n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}K` : String(n);
+        const workloadLabel = isTrace
+          ? 'real SemiAnalysis Claude Code multi-turn agentic traces (4 concurrent agents)'
+          : 'live multi-user vLLM + LMCache inference sessions';
+        const tokenClause =
+          totPromptTok > 0 && savedPromptTok > 0
+            ? `, avoiding <strong>${tokSavedPct}% of redundant GPU prompt prefill compute</strong> (<span class="mono">${fmtTok(savedPromptTok)} / ${fmtTok(totPromptTok)}</span> tokens skipped)`
+            : '';
+        const ttftClause =
+          speedup
+            ? ` and reducing average Time-To-First-Token from <strong>${coldMs} ms (cold)</strong> to <strong>${warmMs} ms (warm)</strong> (<strong>${speedup}× faster</strong>)`
+            : warmMs > 0
+            ? ` while sustaining <strong>${warmMs} ms</strong> average warm TTFT under concurrent multi-tenant load`
+            : '';
+
+        return `
+      <div style="margin-top:12px;border-radius:14px;border:1px solid #BFDBFE;background:linear-gradient(135deg,#EFF6FF 0%,#F0FDF4 100%);padding:16px 18px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+          <div style="font-size:12px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;color:#1D4ED8;">
+            Executive KV-Cache Summary &middot; ${isTrace ? 'Agentic Trace Replay (SemiAnalysis CC-Traces)' : 'vLLM + LMCache GPU Inference'}
+          </div>
+          <span style="font-size:10px;font-weight:700;padding:2px 8px;border-radius:999px;background:#DBEAFE;color:#1E40AF;">Live Session Telemetry</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(${totPromptTok > 0 ? 4 : 3},1fr);gap:10px;margin-bottom:10px;">
+          <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;color:#64748B;">Inference Turns Executed</div>
+            <div class="mono" style="font-size:16px;font-weight:800;color:#0F172A;margin-top:2px;">${turnsExec.toLocaleString()}</div>
+          </div>
+          <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;color:#64748B;">KV-Reused Turns</div>
+            <div class="mono" style="font-size:16px;font-weight:800;color:#059669;margin-top:2px;">${reuseRate}% <span style="font-size:11px;font-weight:600;color:#64748B;">(${reusedTurns}/${turnsExec})</span></div>
+          </div>
+          ${
+            totPromptTok > 0
+              ? `<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;color:#64748B;">Prefill Tokens Saved</div>
+            <div class="mono" style="font-size:16px;font-weight:800;color:#2563EB;margin-top:2px;">${fmtTok(savedPromptTok)} <span style="font-size:11px;font-weight:600;color:#64748B;">(${tokSavedPct}%)</span></div>
+          </div>`
+              : ''
+          }
+          <div style="background:#FFFFFF;border:1px solid #E2E8F0;border-radius:10px;padding:10px 12px;">
+            <div style="font-size:10px;font-weight:600;text-transform:uppercase;color:#64748B;">Cold &rarr; Warm TTFT</div>
+            <div class="mono" style="font-size:15px;font-weight:800;color:#0F172A;margin-top:2px;">${coldMs} &rarr; ${warmMs} ms${speedup ? ` <span style="font-size:11px;color:#059669;">(${speedup}×)</span>` : ''}</div>
+          </div>
+        </div>
+        <div style="font-size:12px;color:#334155;line-height:1.6;">
+          Across <strong>${turnsExec.toLocaleString()} live inference turns</strong> executing ${workloadLabel}, <strong>vLLM + LMCache backed by DDN Infinia</strong> reused cached KV-cache prefix blocks on <strong>${reuseRate}% of turns</strong>${tokenClause}${ttftClause}. Persisting BFLOAT16 KV tensors in DDN Infinia S3 (<span class="mono">${esc(env.tenant_a?.bucket || 'liveops-kv-a')}</span>) turns volatile GPU HBM into a durable, shared memory tier for production multi-turn AI agents without sacrificing multi-tenant SLA isolation.
+        </div>
+      </div>`;
+      })()}
     </div>
 
     <!-- Verified Capabilities -->

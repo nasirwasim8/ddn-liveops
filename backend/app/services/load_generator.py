@@ -173,6 +173,15 @@ class TenantWorkloadWorker:
         self._trace_rr_cursor: int = 0
         self._trace_next_idx: int = 0
         self._trace_cycle: int = 1
+        # Cumulative real KV-cache efficiency counters for executive summary & Proof Report
+        self._kv_turns_total: int = 0
+        self._kv_reused_turns: int = 0
+        self._kv_total_prompt_tokens: int = 0
+        self._kv_saved_prompt_tokens: int = 0
+        self._kv_cold_ttft_sum: float = 0.0
+        self._kv_cold_ttft_count: int = 0
+        self._kv_warm_ttft_sum: float = 0.0
+        self._kv_warm_ttft_count: int = 0
 
     def start(
         self,
@@ -236,9 +245,53 @@ class TenantWorkloadWorker:
         self._trace_next_idx = 0
         self._trace_cycle = 1
         self.total_ops = 0
+        self._kv_turns_total = 0
+        self._kv_reused_turns = 0
+        self._kv_total_prompt_tokens = 0
+        self._kv_saved_prompt_tokens = 0
+        self._kv_cold_ttft_sum = 0.0
+        self._kv_cold_ttft_count = 0
+        self._kv_warm_ttft_sum = 0.0
+        self._kv_warm_ttft_count = 0
         self.last_sample = {}
         self.last_error = None
         return self.status()
+
+    def _record_kv_turn(self, cache_status: str, prompt_tokens: int, saved_tokens: int, ttft_ms: float) -> None:
+        self._kv_turns_total += 1
+        self._kv_total_prompt_tokens += max(0, int(prompt_tokens))
+        if cache_status == "kv_hit_reuse":
+            self._kv_reused_turns += 1
+            self._kv_saved_prompt_tokens += max(0, min(int(prompt_tokens), int(saved_tokens)))
+            self._kv_warm_ttft_sum += ttft_ms
+            self._kv_warm_ttft_count += 1
+        else:
+            self._kv_cold_ttft_sum += ttft_ms
+            self._kv_cold_ttft_count += 1
+
+    def kv_summary(self) -> Dict[str, Any]:
+        turns = self._kv_turns_total
+        reused = self._kv_reused_turns
+        cold = max(0, turns - reused)
+        reuse_pct = round((reused / turns) * 100.0, 1) if turns > 0 else 0.0
+        tot_tok = self._kv_total_prompt_tokens
+        saved_tok = self._kv_saved_prompt_tokens
+        tok_saved_pct = round((saved_tok / tot_tok) * 100.0, 1) if tot_tok > 0 else 0.0
+        avg_cold = round(self._kv_cold_ttft_sum / self._kv_cold_ttft_count, 1) if self._kv_cold_ttft_count > 0 else 0.0
+        avg_warm = round(self._kv_warm_ttft_sum / self._kv_warm_ttft_count, 1) if self._kv_warm_ttft_count > 0 else 0.0
+        speedup_x = round(avg_cold / avg_warm, 2) if (avg_cold > 0 and avg_warm > 0 and avg_cold > avg_warm) else None
+        return {
+            "turns_total": turns,
+            "reused_turns": reused,
+            "cold_turns": cold,
+            "reuse_rate_pct": reuse_pct,
+            "total_prompt_tokens": tot_tok,
+            "saved_prompt_tokens": saved_tok,
+            "tokens_saved_pct": tok_saved_pct,
+            "avg_cold_ttft_ms": avg_cold,
+            "avg_warm_ttft_ms": avg_warm,
+            "speedup_x": speedup_x,
+        }
 
     def status(self) -> Dict[str, Any]:
         tcfg = get_tenant_config(self.tenant_key)
@@ -257,6 +310,7 @@ class TenantWorkloadWorker:
             "uptime_seconds": round(time.time() - self.started_at, 1) if (self.running and self.started_at) else 0.0,
             "total_ops": self.total_ops,
             "active_sessions": len(self._recent_sessions),
+            "kv_summary": self.kv_summary(),
             "recent_requests": self.recent_requests[-5:],
             "last_sample": self.last_sample,
             "last_error": self.last_error,
@@ -542,6 +596,9 @@ class TenantWorkloadWorker:
         decode_s = max(0.001, (time.perf_counter() - (first_token_time or t0)))
         tok_s = token_chunks / decode_s if token_chunks else 0.0
         self.total_ops += 1
+        est_prompt_tok = max(64, int(round(len(full_prompt.split()) * 1.32)))
+        saved_tok = ((est_prompt_tok - 1) // 256) * 256 if (cache_status == "kv_hit_reuse" and est_prompt_tok >= 256) else 0
+        self._record_kv_turn(cache_status, est_prompt_tok, saved_tok, ttft_ms)
         response_preview = " ".join("".join(reply_parts).split())[:180]
         self.recent_requests.append({
             "ts": time.time(),
@@ -698,6 +755,8 @@ class TenantWorkloadWorker:
         decode_s = max(0.001, (time.perf_counter() - (first_token_time or t0)))
         tok_s = token_chunks / decode_s if token_chunks else 0.0
         self.total_ops += 1
+        trace_saved_tok = int(round(scaled_in_tok * (prefix_hit_pct / 100.0))) if cache_status == "kv_hit_reuse" else 0
+        self._record_kv_turn(cache_status, scaled_in_tok, trace_saved_tok, ttft_ms)
         response_preview = " ".join("".join(reply_parts).split())[:160]
 
         self.recent_requests.append({

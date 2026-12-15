@@ -481,6 +481,45 @@ export default function WorkloadsPage() {
                       </button>
                     </div>
                   </div>
+                  {worker.kv_summary && worker.kv_summary.turns_total > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 text-[10.5px] text-slate-700">
+                      <span>
+                        <strong className="text-emerald-800">KV Reused:</strong>{' '}
+                        <span className="font-mono font-semibold text-emerald-700">
+                          {worker.kv_summary.reuse_rate_pct}%
+                        </span>{' '}
+                        <span className="text-slate-500">
+                          ({worker.kv_summary.reused_turns}/{worker.kv_summary.turns_total} turns)
+                        </span>
+                      </span>
+                      {worker.kv_summary.total_prompt_tokens > 0 && (
+                        <span>
+                          <strong className="text-slate-700">Prefill Saved:</strong>{' '}
+                          <span className="font-mono font-semibold text-blue-700">
+                            {worker.kv_summary.saved_prompt_tokens >= 1_000_000
+                              ? `${(worker.kv_summary.saved_prompt_tokens / 1_000_000).toFixed(2)}M`
+                              : worker.kv_summary.saved_prompt_tokens >= 1_000
+                              ? `${(worker.kv_summary.saved_prompt_tokens / 1_000).toFixed(1)}K`
+                              : worker.kv_summary.saved_prompt_tokens}{' '}
+                            tok ({worker.kv_summary.tokens_saved_pct}%)
+                          </span>
+                        </span>
+                      )}
+                      {worker.kv_summary.avg_cold_ttft_ms > 0 && worker.kv_summary.avg_warm_ttft_ms > 0 && (
+                        <span>
+                          <strong className="text-slate-700">Cold → Warm TTFT:</strong>{' '}
+                          <span className="font-mono font-semibold text-slate-900">
+                            {worker.kv_summary.avg_cold_ttft_ms} → {worker.kv_summary.avg_warm_ttft_ms} ms
+                          </span>
+                          {worker.kv_summary.speedup_x && worker.kv_summary.speedup_x > 1.05 && (
+                            <span className="ml-1 rounded bg-emerald-100 px-1 py-0.2 font-mono font-bold text-emerald-800">
+                              {worker.kv_summary.speedup_x}×
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     {[...worker.recent_requests].reverse().slice(0, 3).map((r: any, idx: number) => (
                       <div
