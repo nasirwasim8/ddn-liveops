@@ -120,6 +120,20 @@ interface ChatMessage {
 
 const CHAT_STORAGE_KEY = 'liveops_live_chat_v1';
 
+function renderFormattedChatText(text: string): React.ReactNode {
+  const parts = (text || '').split(/(\*\*[^*\n]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
 function loadSavedChat() {
   try {
     const raw = sessionStorage.getItem(CHAT_STORAGE_KEY);
@@ -200,14 +214,20 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     }
   };
 
-  const buildSystemMessage = () => ({
+  const buildPresetSystemMessage = () => ({
     role: 'system',
-    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a concise, helpful enterprise AI assistant running on ${shortModelName} backed by DDN Infinia KV-cache storage. If the user asks about the reference document below, answer accurately from it; if the user asks any general knowledge or open-ended question unrelated to the document, answer directly and concisely from your own knowledge without refusing.\n\n${scenario.contextDoc}`,
+    content: `[Document Session #${sessionSeed} — ${scenario.title}]\nYou are a knowledgeable, clear, and concise enterprise AI assistant running on ${shortModelName}. Use the reference brief below when the user asks about it. If the user asks a general knowledge or technical question unrelated to the brief, answer directly, accurately, and completely from your own knowledge — NEVER say "the provided document does not mention" or refer to the brief.\n\n${scenario.contextDoc}`,
+  });
+
+  const buildGeneralSystemMessage = () => ({
+    role: 'system',
+    content: `You are a knowledgeable, accurate, and clear AI assistant running on ${shortModelName}. Answer the user's question directly, thoroughly, and concisely in complete sentences. Do not mention any reference document.`,
   });
 
   const sendPrompt = async (
     questionText: string,
     opts?: {
+      isPreset?: boolean;
       isRepeatExact?: boolean;
       forceFollowUp?: boolean;
       exactApiMessages?: { role: string; content: string }[];
@@ -219,20 +239,25 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
     setSending(true);
     setError('');
 
+    const isPreset = Boolean(opts?.isPreset);
     const isRepeat = Boolean(opts?.isRepeatExact);
     const hasPriorTurn = apiHistory.length > 0;
+    const priorIsPreset = Boolean(apiHistory[0]?.content?.startsWith('[Document Session'));
     const isReuseExpected = isRepeat || Boolean(opts?.forceFollowUp) || hasPriorTurn;
+
+    const systemMsg = isPreset ? buildPresetSystemMessage() : buildGeneralSystemMessage();
 
     // For exact repeat comparison (preset OR custom question), resend the exact same prompt messages
     // so vLLM + LMCache gets a genuine 100% prefix KV cache hit.
+    // For fresh typed general questions, use a clean standard LLM system prompt (no reference doc attached).
     const nextApiMessages =
       isRepeat && opts?.exactApiMessages
         ? opts.exactApiMessages
         : isRepeat
-        ? [buildSystemMessage(), { role: 'user', content: q }]
-        : hasPriorTurn
+        ? [systemMsg, { role: 'user', content: q }]
+        : hasPriorTurn && (!isPreset || priorIsPreset)
         ? [...apiHistory, { role: 'user', content: q }]
-        : [buildSystemMessage(), { role: 'user', content: q }];
+        : [systemMsg, { role: 'user', content: q }];
 
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
@@ -257,11 +282,11 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
       const res = await api.sendLiveChat({
         messages: nextApiMessages,
         tenant_key: 'tenant_a',
-        max_tokens: 200,
+        max_tokens: 512,
         is_repeat_or_followup: isReuseExpected,
         cold_ttft_ms: baselineTtft,
         previous_prompt_tokens: isReuseExpected ? prevPromptTokens : null,
-        scenario_title: scenario.title,
+        scenario_title: isPreset ? scenario.title : 'General Live Query',
       });
 
       if (!isReuseExpected && res.ttft_ms > 0) {
@@ -411,7 +436,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
           <button
             disabled={sending || !vllmRunning}
-            onClick={() => sendPrompt(scenario.initialQuestion)}
+            onClick={() => sendPrompt(scenario.initialQuestion, { isPreset: true })}
             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
           >
             <Zap className="h-3.5 w-3.5" />
@@ -420,7 +445,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
           <button
             disabled={sending || !vllmRunning || !hasStarted}
-            onClick={() => sendPrompt(scenario.followUp1, { forceFollowUp: true })}
+            onClick={() => sendPrompt(scenario.followUp1, { isPreset: true, forceFollowUp: true })}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
           >
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
@@ -429,7 +454,7 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
 
           <button
             disabled={sending || !vllmRunning || !hasStarted}
-            onClick={() => sendPrompt(scenario.followUp2, { forceFollowUp: true })}
+            onClick={() => sendPrompt(scenario.followUp2, { isPreset: true, forceFollowUp: true })}
             className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40 transition"
           >
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
@@ -507,7 +532,9 @@ export default function LiveChatPage({ onNavigate }: LiveChatPageProps) {
                       : 'bg-white border border-slate-200 text-slate-800 shadow-2xs space-y-2.5'
                   }`}
                 >
-                  <div className="whitespace-pre-wrap leading-relaxed">{m.displayText}</div>
+                  <div className="whitespace-pre-wrap leading-relaxed">
+                    {m.role === 'assistant' ? renderFormattedChatText(m.displayText) : m.displayText}
+                  </div>
 
                   {/* Real Per-Message Telemetry Strip */}
                   {m.role === 'assistant' && (

@@ -182,7 +182,7 @@ def live_chat_completion(req: LiveChatRequest):
     chat_payload: Dict[str, object] = {
         "model": model,
         "messages": req.messages,
-        "max_tokens": max(32, min(512, req.max_tokens)),
+        "max_tokens": max(32, min(768, req.max_tokens)),
         "min_tokens": 8,
         "temperature": 0.2,
         "stream": True,
