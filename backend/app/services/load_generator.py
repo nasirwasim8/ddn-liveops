@@ -182,6 +182,13 @@ class TenantWorkloadWorker:
         self._kv_cold_ttft_count: int = 0
         self._kv_warm_ttft_sum: float = 0.0
         self._kv_warm_ttft_count: int = 0
+        # Cumulative real S3 data-plane counters (Noisy Neighbor / S3 Soak live activity feed)
+        self._s3_batches: int = 0
+        self._s3_puts: int = 0
+        self._s3_gets: int = 0
+        self._s3_lists: int = 0
+        self._s3_heads: int = 0
+        self._s3_bytes_total: int = 0
 
     def start(
         self,
@@ -253,6 +260,12 @@ class TenantWorkloadWorker:
         self._kv_cold_ttft_count = 0
         self._kv_warm_ttft_sum = 0.0
         self._kv_warm_ttft_count = 0
+        self._s3_batches = 0
+        self._s3_puts = 0
+        self._s3_gets = 0
+        self._s3_lists = 0
+        self._s3_heads = 0
+        self._s3_bytes_total = 0
         self.last_sample = {}
         self.last_error = None
         return self.status()
@@ -311,6 +324,16 @@ class TenantWorkloadWorker:
             "total_ops": self.total_ops,
             "active_sessions": len(self._recent_sessions),
             "kv_summary": self.kv_summary(),
+            "s3_summary": {
+                "batches": self._s3_batches,
+                "puts": self._s3_puts,
+                "gets": self._s3_gets,
+                "lists": self._s3_lists,
+                "heads": self._s3_heads,
+                "total_ops": self.total_ops,
+                "total_mb": round(self._s3_bytes_total / (1024 * 1024), 1),
+                "ring_objects": len(self._key_ring),
+            },
             "recent_requests": self.recent_requests[-5:],
             "last_sample": self.last_sample,
             "last_error": self.last_error,
@@ -395,6 +418,9 @@ class TenantWorkloadWorker:
         latencies_ms: List[float] = []
         bytes_xfer = 0
         errors = 0
+        puts_cnt = 0
+        gets_cnt = 0
+        latest_key = ""
         t0 = time.perf_counter()
 
         for i in range(self.ops_per_tick):
@@ -404,6 +430,8 @@ class TenantWorkloadWorker:
                     key = f"kv-soak/{self.tenant_key}/chunk-{int(time.time() * 1000)}-{i}.bin"
                     s3.put_object(Bucket=bucket, Key=key, Body=payload)
                     self._key_ring.append(key)
+                    puts_cnt += 1
+                    latest_key = key
                     if len(self._key_ring) > 200:
                         old_key = self._key_ring.pop(0)
                         try:
@@ -415,6 +443,7 @@ class TenantWorkloadWorker:
                     key = random.choice(self._key_ring)
                     resp = s3.get_object(Bucket=bucket, Key=key)
                     data = resp["Body"].read()
+                    gets_cnt += 1
                     bytes_xfer += len(data)
                 latencies_ms.append((time.perf_counter() - op_start) * 1000.0)
                 self.total_ops += 1
@@ -426,6 +455,27 @@ class TenantWorkloadWorker:
         p99 = _percentile(latencies_ms, 99) if latencies_ms else 0.0
         ops_s = len(latencies_ms) / elapsed
         mbps = (bytes_xfer / (1024 * 1024)) / elapsed
+
+        self._s3_batches += 1
+        self._s3_puts += puts_cnt
+        self._s3_gets += gets_cnt
+        self._s3_bytes_total += bytes_xfer
+        self.recent_requests.append({
+            "ts": time.time(),
+            "kind": "s3_activity",
+            "batch_id": self._s3_batches,
+            "bucket": bucket,
+            "mode_label": "S3 Soak",
+            "ops_summary": f"{puts_cnt}× PUT ({self.object_kb} KB) · {gets_cnt}× GET ({self.object_kb} KB)",
+            "latest_key": latest_key,
+            "mb_transferred": round(bytes_xfer / (1024 * 1024), 2),
+            "throughput_mbps": round(mbps, 1),
+            "p50_ms": round(p50, 1),
+            "p99_ms": round(p99, 1),
+            "errors": errors,
+        })
+        if len(self.recent_requests) > 10:
+            self.recent_requests = self.recent_requests[-10:]
 
         return {
             "ts": time.time(),
@@ -449,6 +499,11 @@ class TenantWorkloadWorker:
         latencies_ms: List[float] = []
         bytes_xfer = 0
         errors = 0
+        puts_cnt = 0
+        gets_cnt = 0
+        lists_cnt = 0
+        heads_cnt = 0
+        latest_key = ""
         t0 = time.perf_counter()
 
         # 12 mixed heavy data-plane operations per ~3s tick
@@ -460,6 +515,8 @@ class TenantWorkloadWorker:
                     key = f"noisy-burst/{self.tenant_key}/blob-{int(time.time() * 1000)}-{i}.bin"
                     s3.put_object(Bucket=bucket, Key=key, Body=payload)
                     self._key_ring.append(key)
+                    puts_cnt += 1
+                    latest_key = key
                     bytes_xfer += len(payload)
                     # Soft in-memory ring (up to 1500 objects = ~3 GB) backed by non-blocking S3 LRU janitor (3.0 GB -> 2.2 GB)
                     if len(self._key_ring) > 1500:
@@ -469,14 +526,17 @@ class TenantWorkloadWorker:
                     key = random.choice(self._key_ring)
                     resp = s3.get_object(Bucket=bucket, Key=key)
                     data = resp["Body"].read()
+                    gets_cnt += 1
                     bytes_xfer += len(data)
                 elif i % 4 == 2:
                     # Metadata scan (ListObjectsV2)
                     s3.list_objects_v2(Bucket=bucket, Prefix=f"noisy-burst/{self.tenant_key}/", MaxKeys=100)
+                    lists_cnt += 1
                 else:
                     # Metadata stat (HeadObject)
                     key = random.choice(self._key_ring)
                     s3.head_object(Bucket=bucket, Key=key)
+                    heads_cnt += 1
                 latencies_ms.append((time.perf_counter() - op_start) * 1000.0)
                 self.total_ops += 1
             except Exception:
@@ -487,6 +547,29 @@ class TenantWorkloadWorker:
         p99 = _percentile(latencies_ms, 99) if latencies_ms else 0.0
         ops_s = len(latencies_ms) / elapsed
         mbps = (bytes_xfer / (1024 * 1024)) / elapsed
+
+        self._s3_batches += 1
+        self._s3_puts += puts_cnt
+        self._s3_gets += gets_cnt
+        self._s3_lists += lists_cnt
+        self._s3_heads += heads_cnt
+        self._s3_bytes_total += bytes_xfer
+        self.recent_requests.append({
+            "ts": time.time(),
+            "kind": "s3_activity",
+            "batch_id": self._s3_batches,
+            "bucket": bucket,
+            "mode_label": "Noisy Burst",
+            "ops_summary": f"{puts_cnt}× PUT (2 MB) · {gets_cnt}× GET (2 MB) · {lists_cnt}× LIST · {heads_cnt}× HEAD",
+            "latest_key": latest_key,
+            "mb_transferred": round(bytes_xfer / (1024 * 1024), 1),
+            "throughput_mbps": round(mbps, 1),
+            "p50_ms": round(p50, 1),
+            "p99_ms": round(p99, 1),
+            "errors": errors,
+        })
+        if len(self.recent_requests) > 10:
+            self.recent_requests = self.recent_requests[-10:]
 
         # Non-blocking S3 LRU janitor for Noisy Neighbor blobs (3.0 GB high-water -> 2.2 GB low-water)
         now_ts = time.time()

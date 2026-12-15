@@ -580,6 +580,125 @@ export default function WorkloadsPage() {
                 </div>
               )}
 
+              {/* Live S3 Data-Plane Activity Feed for Tenant B (Noisy Neighbor Burst / S3 Soak) */}
+              {slot === 'tenant_b' && worker?.recent_requests?.length > 0 && (
+                <div className="mt-3.5 rounded-lg border border-slate-200/80 bg-slate-50/80 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-600">
+                    <span>
+                      {worker.workload_mode === 'noisy_neighbor'
+                        ? `Live Noisy Neighbor S3 Activity (${worker.bucket || 'liveops-kv-b'} · ${(worker.total_ops || 0).toLocaleString()} ops)`
+                        : `Live S3 Soak Activity (${worker.bucket || 'liveops-kv-b'} · ${(worker.total_ops || 0).toLocaleString()} ops)`}
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono text-[10px] text-slate-400">Every ~3s</span>
+                      <button
+                        type="button"
+                        disabled={busy === 'clear-tenant_b'}
+                        onClick={async () => {
+                          setBusy('clear-tenant_b');
+                          try {
+                            await api.clearWorkloadActivity('tenant_b');
+                            await load();
+                          } catch (e: any) {
+                            setSlotError((prev) => ({ ...prev, tenant_b: e.message }));
+                          } finally {
+                            setBusy(null);
+                          }
+                        }}
+                        title="Clear previous Tenant B activity history & reset counters"
+                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Clear
+                      </button>
+                    </div>
+                  </div>
+                  {worker.s3_summary && worker.s3_summary.batches > 0 && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-violet-200/80 bg-violet-50/60 px-2.5 py-1.5 text-[10.5px] text-slate-700">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase tracking-wider ${
+                          worker.running
+                            ? 'bg-rose-50 text-rose-600 border border-rose-200'
+                            : 'bg-slate-100 text-slate-500 border border-slate-200'
+                        }`}
+                      >
+                        <span className="relative flex h-2 w-2">
+                          {worker.running && (
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
+                          )}
+                          <span
+                            className={`relative inline-flex h-2 w-2 rounded-full ${
+                              worker.running ? 'bg-rose-600' : 'bg-slate-400'
+                            }`}
+                          />
+                        </span>
+                        {worker.running ? 'Live' : 'Paused'}
+                      </span>
+                      <span>
+                        <strong className="text-violet-800">PUT/GET:</strong>{' '}
+                        <span className="font-mono font-semibold text-violet-700">
+                          {worker.s3_summary.puts}/{worker.s3_summary.gets}
+                        </span>
+                      </span>
+                      {(worker.s3_summary.lists > 0 || worker.s3_summary.heads > 0) && (
+                        <span>
+                          <strong className="text-slate-700">LIST/HEAD:</strong>{' '}
+                          <span className="font-mono font-semibold text-slate-900">
+                            {worker.s3_summary.lists}/{worker.s3_summary.heads}
+                          </span>
+                        </span>
+                      )}
+                      <span>
+                        <strong className="text-slate-700">Transferred:</strong>{' '}
+                        <span className="font-mono font-semibold text-blue-700">
+                          {worker.s3_summary.total_mb >= 1024
+                            ? `${(worker.s3_summary.total_mb / 1024).toFixed(2)} GB`
+                            : `${worker.s3_summary.total_mb} MB`}
+                        </span>
+                      </span>
+                      <span>
+                        <strong className="text-slate-700">Bucket Ring:</strong>{' '}
+                        <span className="font-mono font-semibold text-slate-900">
+                          {worker.s3_summary.ring_objects} obj
+                        </span>
+                      </span>
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    {[...worker.recent_requests].reverse().slice(0, 3).map((r: any, idx: number) => (
+                      <div
+                        key={`${r.ts}-${idx}`}
+                        className="rounded-lg bg-white border border-slate-100 px-2.5 py-1.5 text-[11px] space-y-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-slate-700">
+                            <strong className="font-mono text-slate-900">Batch #{r.batch_id}</strong> ·{' '}
+                            <span className="font-mono text-violet-700">{r.bucket}</span>
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
+                              {r.throughput_mbps} MB/s
+                            </span>
+                            <span className="font-mono font-semibold text-slate-700 w-20 text-right">
+                              p99 {r.p99_ms} ms
+                            </span>
+                          </div>
+                        </div>
+                        {r.ops_summary && (
+                          <div className="truncate text-[10.5px] text-slate-500">
+                            <span className="font-semibold text-violet-700">Ops:</span> {r.ops_summary} ({r.mb_transferred} MB)
+                          </div>
+                        )}
+                        {r.latest_key && (
+                          <div className="truncate font-mono text-[10px] text-slate-400" title={r.latest_key}>
+                            <span className="font-sans font-semibold text-slate-500">Latest PUT:</span> {r.latest_key}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Collapsible Workload Details (collapsed by default for clean presentation) */}
               <div className="mt-4 border-t border-slate-100 pt-3">
                 <button
