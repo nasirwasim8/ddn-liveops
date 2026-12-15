@@ -399,7 +399,7 @@ export default function RuntimeDashboard() {
             {statsA ? `${statsA.avg_ttft_ms} ms` : '—'}
           </div>
           <div className="mt-1 text-xs text-slate-500">
-            {statsA ? `${statsA.avg_ops_per_sec} ops/s · ${statsA.avg_throughput_mbps} MB/s` : 'Start soak to collect'}
+            {statsA ? `${statsA.avg_ops_per_sec} ops/s · ${statsA.samples} live probes` : 'Start soak to collect'}
           </div>
         </div>
 
@@ -435,7 +435,7 @@ export default function RuntimeDashboard() {
             <span className="font-medium text-purple-900">
               Tenant B (<span className="font-mono">{tenantBWorker.bucket}</span>):{' '}
               <strong className="font-mono">
-                {tenantBWorker.last_sample?.throughput_mbps ?? 0} MB/s · {tenantBWorker.last_sample?.ops_per_sec ?? 0} ops/s · p99{' '}
+                {tenantBWorker.last_sample?.ops_per_sec ?? 0} ops/s · p99{' '}
                 {tenantBWorker.last_sample?.s3_p99_ms ?? 0} ms
               </strong>
             </span>

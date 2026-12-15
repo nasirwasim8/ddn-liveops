@@ -676,7 +676,7 @@ export default function WorkloadsPage() {
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold bg-violet-50 text-violet-700 border border-violet-200">
-                              {r.throughput_mbps} MB/s
+                              {r.mode_label || 'S3 Burst'} · {r.mb_transferred} MB
                             </span>
                             <span className="font-mono font-semibold text-slate-700 w-20 text-right">
                               p99 {r.p99_ms} ms
