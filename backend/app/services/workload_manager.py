@@ -356,7 +356,7 @@ def generate_lmcache_yaml(tenant_key: str) -> Dict[str, Any]:
             "disable_tls": False,
             "s3_use_path_style": True,
             "s3_prefer_http2": False,
-            "s3_num_io_threads": 16,
+            "s3_num_io_threads": 4,
         },
     }
 
