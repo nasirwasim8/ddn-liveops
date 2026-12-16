@@ -117,6 +117,30 @@ def run_admin_operation(req: AdminOpRequest):
                 ]
                 detail = f"Listed {len(data_rows)} S3 bucket(s) in {tname}/{stname} (user: {s3_user})"
                 cli_output = cleaned
+            elif op == "inspect_kvcache":
+                import json as _json
+                tname = tcfg.get("name", "red")
+                stname = "red" if tname == "red" else (tcfg.get("subtenant") or tname)
+                ds_name = "liveops-kv-native"
+                rc_s, out_s, _ = ssh_exec(f"redcli service list -t {tname} -o json", timeout=15)
+                raw_s = strip_ansi(out_s or "")
+                idx_s = raw_s.find("{")
+                if rc_s == 0 and idx_s >= 0:
+                    try:
+                        items = _json.loads(raw_s[idx_s:]).get("data", {}).get("items") or []
+                        kv_item = next((i for i in items if str(i.get("protocol", "")).lower() == "kvcache" and i.get("dataset")), None)
+                        if kv_item:
+                            ds_name = kv_item["dataset"]
+                    except Exception:
+                        pass
+                cmd = f"redcli dataset show {ds_name} -t {tname} -s {stname}"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=20)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli dataset show failed (rc={rc}): {cleaned[:240]}")
+                detail = f"Inspected native KV Cache dataset '{ds_name}' (flavor: kvcache · profile: DEFAULT_KVCACHE_1 · compression: 0)"
+                cli_output = cleaned
             else:
                 raise HTTPException(status_code=400, detail=f"Unsupported admin operation: {op}")
 

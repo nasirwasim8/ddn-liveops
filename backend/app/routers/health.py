@@ -96,8 +96,17 @@ def get_unified_data_plane(refresh: bool = Query(False)):
         rc2, out2, _ = ssh_exec("redcli cluster tunable kvcache status", timeout=10)
         if rc2 == 0 and "enabled" in strip_ansi(out2 or "").lower():
             kvcache_enabled = True
+
+        kv_tunables: Dict[str, str] = {}
+        rc3, out3, _ = ssh_exec("redcli cluster tunable list | grep kvcache", timeout=10)
+        if rc3 == 0:
+            for ln in strip_ansi(out3 or "").splitlines():
+                parts = [p.strip() for p in ln.split("|") if p.strip()]
+                if len(parts) >= 2 and parts[0].startswith("kvcache_"):
+                    kv_tunables[parts[0]] = parts[1]
     except Exception as exc:
         error_msg = str(exc)
+        kv_tunables = {}
 
     # Sort S3 -> KV Cache -> POSIX for clean executive display
     order = {"s3": 0, "kvcache": 1, "posix": 2}
@@ -107,6 +116,12 @@ def get_unified_data_plane(refresh: bool = Query(False)):
         "cluster": cluster_name,
         "tenant": tenant_name,
         "kvcache_enabled": kvcache_enabled,
+        "kv_eviction": {
+            "policy": kv_tunables.get("kvcache_evict_policy", "EVICT_OLDEST"),
+            "high_pct": int(kv_tunables.get("kvcache_evict_high_threshold", "80") or 80),
+            "low_pct": int(kv_tunables.get("kvcache_evict_low_threshold", "60") or 60),
+            "bg_enabled": kv_tunables.get("kvcache_bg_enabled", "false").lower() == "true",
+        },
         "services": services,
         "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "checked_at": now,

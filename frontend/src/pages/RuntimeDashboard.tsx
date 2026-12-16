@@ -436,8 +436,11 @@ export default function RuntimeDashboard() {
                       <span className={`h-1.5 w-1.5 rounded-full ${isKv || isS3 ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                       {isKv ? '1-Way · Uncompressed' : isS3 ? `${usedGb} GB` : 'Configured'}
                     </span>
-                    {isKv && quotaGb > 0 && (
-                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">{quotaGb} GB quota</div>
+                    {isKv && (
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                        {quotaGb > 0 ? `${quotaGb} GB · ` : ''}
+                        {dataPlane.kv_eviction?.policy || 'EVICT_OLDEST'} ({dataPlane.kv_eviction?.high_pct ?? 80}%/{dataPlane.kv_eviction?.low_pct ?? 60}%)
+                      </div>
                     )}
                   </div>
                 </div>
