@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
@@ -127,6 +127,13 @@ export default function WorkloadsPage() {
   const gpu = data?.gpu;
   const vllmA = data?.vllm?.tenant_a;
   const terminal = data?.terminal;
+  const vllmLogRef = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (vllmLogRef.current) {
+      vllmLogRef.current.scrollTop = vllmLogRef.current.scrollHeight;
+    }
+  }, [terminal?.vllm_log_lines?.length, terminal?.vllm_log_lines?.[terminal?.vllm_log_lines?.length - 1], terminal?.cli_lines?.length]);
   const catalog: any[] = data?.models || [];
   const selectedModelObj = catalog.find((m) => m.path === selectedModelPath);
   const displayModel =
@@ -311,7 +318,10 @@ export default function WorkloadsPage() {
               {gpu?.available ? `GPU Free: ${gpu.memory_free_mib.toLocaleString()} MiB` : ''}
             </span>
           </div>
-          <pre className="max-h-56 overflow-y-auto font-mono text-xs leading-relaxed text-emerald-300 whitespace-pre-wrap">
+          <pre
+            ref={vllmLogRef}
+            className="max-h-56 overflow-y-auto font-mono text-xs leading-relaxed text-emerald-300 whitespace-pre-wrap scroll-smooth"
+          >
             {gpu?.raw_cli ? `$ nvidia-smi\n${gpu.raw_cli}\n` : ''}
             {terminal?.cli_lines?.length ? `\n${terminal.cli_lines.join('\n')}\n` : ''}
             {terminal?.vllm_log_lines?.length
