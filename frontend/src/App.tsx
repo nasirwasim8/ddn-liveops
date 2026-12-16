@@ -149,7 +149,7 @@ export default function App() {
 
         {/* Tagline Strip */}
         <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-1.5 text-[10px] font-medium tracking-widest text-slate-400">
-          24H ENDURANCE &nbsp;·&nbsp; LIVE MULTI-TENANCY &nbsp;·&nbsp; ZERO-DISRUPTION ADMIN &nbsp;·&nbsp; FAST RECOVERY
+          UNIFIED DATA PLANE (S3 · KV CACHE) &nbsp;·&nbsp; AGENTIC TRACE WORKLOADS &nbsp;·&nbsp; ZERO-TRUST MULTI-TENANCY &nbsp;·&nbsp; UNLIMITED TAGS &nbsp;·&nbsp; ZERO-DISRUPTION OPS &nbsp;·&nbsp; FAST GPU RECOVERY
         </div>
       </header>
 
