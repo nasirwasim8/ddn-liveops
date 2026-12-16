@@ -28,6 +28,12 @@ export default function ResetSettingsPage() {
     setError('');
     try {
       setResetResult(await api.resetEnv(clearA, true));
+      try {
+        sessionStorage.removeItem('liveops_checkpoint_state_v1');
+        sessionStorage.removeItem('liveops_live_chat_v1');
+      } catch {
+        // ignore storage errors
+      }
     } catch (e: any) {
       setError(e.message);
     } finally {
