@@ -28,6 +28,24 @@ export default function RuntimeDashboard() {
   const [analyzeBusy, setAnalyzeBusy] = useState(false);
   const [llmBusy, setLlmBusy] = useState(false);
   const [copiedTalkTrack, setCopiedTalkTrack] = useState(false);
+  const [dataPlane, setDataPlane] = useState<any>(null);
+  const [dataPlaneBusy, setDataPlaneBusy] = useState(false);
+  const [showDataPlaneInfo, setShowDataPlaneInfo] = useState(false);
+
+  const loadDataPlane = async (refresh = false) => {
+    setDataPlaneBusy(true);
+    try {
+      setDataPlane(await api.getDataPlane(refresh));
+    } catch {
+      // keep previous snapshot
+    } finally {
+      setDataPlaneBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDataPlane(false);
+  }, []);
 
   const handleAnalyze = async (useLlm = false) => {
     if (useLlm) setLlmBusy(true);
@@ -327,6 +345,119 @@ export default function RuntimeDashboard() {
           </div>
         </div>
       </div>
+
+      {/* Live Unified Infinia Data Plane Status Strip (S3 + Native KV Cache + POSIX on Single Engine) */}
+      {dataPlane && Array.isArray(dataPlane.services) && dataPlane.services.length > 0 && (
+        <div className="rounded-xl border border-slate-200/80 bg-white px-4 py-3 shadow-2xs space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                Unified Infinia Data Plane
+              </span>
+              <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
+                {dataPlane.cluster} · tenant/{dataPlane.tenant}
+              </span>
+              {dataPlane.kvcache_enabled && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  S3 + Native KV Cache Enabled
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowDataPlaneInfo((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-blue-600 transition-colors"
+                title="How Lab S3/TCP maps to Production Native KV Cache Data Service"
+              >
+                <Info className="h-3.5 w-3.5" />
+                <span>Architecture Note</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              disabled={dataPlaneBusy}
+              onClick={() => loadDataPlane(true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[10.5px] font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition"
+            >
+              <RefreshCw className={`h-3 w-3 ${dataPlaneBusy ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            {dataPlane.services.map((svc: any) => {
+              const isKv = svc.protocol === 'kvcache';
+              const isS3 = svc.protocol === 's3';
+              const usedGb = (Number(svc.used_bytes || 0) / (1024 ** 3)).toFixed(2);
+              const quotaGb = Math.round(Number(svc.quota_bytes || 0) / 1e9);
+              return (
+                <div
+                  key={svc.name}
+                  className={`rounded-lg border px-3 py-2 flex items-center justify-between gap-2 ${
+                    isKv
+                      ? 'border-emerald-200 bg-emerald-50/40'
+                      : isS3
+                      ? 'border-blue-200 bg-blue-50/40'
+                      : 'border-slate-200 bg-slate-50/50'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                          isKv
+                            ? 'bg-emerald-600 text-white'
+                            : isS3
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-slate-600 text-white'
+                        }`}
+                      >
+                        {isKv ? 'KV CACHE' : svc.protocol.toUpperCase()}
+                      </span>
+                      <span className="truncate font-mono text-xs font-semibold text-slate-900">{svc.name}</span>
+                    </div>
+                    <div className="mt-1 truncate text-[10.5px] text-slate-500">
+                      Profile: <span className="font-mono font-medium text-slate-700">{svc.dp_profile || '—'}</span>
+                      {svc.dataset ? (
+                        <>
+                          {' · '}Dataset: <span className="font-mono text-slate-700">{svc.dataset}</span>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                        isKv || isS3
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-slate-100 text-slate-600 border border-slate-200'
+                      }`}
+                    >
+                      <span className={`h-1.5 w-1.5 rounded-full ${isKv || isS3 ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      {isKv ? '1-Way · Uncompressed' : isS3 ? `${usedGb} GB` : 'Configured'}
+                    </span>
+                    {isKv && quotaGb > 0 && (
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-400">{quotaGb} GB quota</div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {showDataPlaneInfo && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-700 space-y-1">
+              <p>
+                <strong className="text-blue-900">Single Infinia Data Plane, Per-IO Optimization:</strong>{' '}
+                Durable S3 object services (<span className="font-mono">redobj</span> · <span className="font-mono">DEFAULT_SMALL</span> parity protection) and native AI KV Cache services (<span className="font-mono">liveops-kv-svc</span> · <span className="font-mono">DEFAULT_KVCACHE_1</span> 1-way, uncompressed, <span className="font-mono">EVICT_OLDEST</span>) run side by side on the same distributed KV engine.
+              </p>
+              <p className="text-slate-600">
+                <strong className="text-slate-800">Lab vs. Bare-Metal Production Path:</strong> This single-node VM workstation offloads live vLLM <span className="font-mono">BFLOAT16</span> KV blocks via <strong>LMCache over S3/TCP</strong> for zero-client portability. On bare-metal GPU clusters (H100/B200 with RoCE/InfiniBand), production deployments connect vLLM <span className="font-mono">OffloadingConnector</span> (or SGLang HiCache) through the <strong>NIXL INFINIA plugin</strong> (<span className="font-mono">libred_async.so</span>) over RDMA directly into <span className="font-mono">DEFAULT_KVCACHE_1</span>.
+              </p>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

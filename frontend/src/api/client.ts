@@ -67,6 +67,7 @@ export interface CheckpointRun {
 
 export const api = {
   getHealth: () => req<any>('/health'),
+  getDataPlane: (refresh = false) => req<any>(`/health/data-plane${refresh ? '?refresh=true' : ''}`),
   getConfig: () => req<any>('/config'),
   saveConfig: (payload: any) => req<any>('/config', { method: 'PUT', body: JSON.stringify(payload) }),
   testS3: (tenant_key = 'tenant_a') => req<any>(`/config/test-s3?tenant_key=${tenant_key}`, { method: 'POST' }),

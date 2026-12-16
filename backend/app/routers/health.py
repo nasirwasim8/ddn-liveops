@@ -1,16 +1,20 @@
 """Health, uptime, resource guard, and isolated Live Ops configuration endpoints."""
+import json
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from app.core.config import get_s3_client, get_tenant_config, load_config, sanitize_config, save_config
+from app.core.infinia_mgmt import ssh_exec, strip_ansi
 from app.core.metrics_store import metrics_store
 from app.services.load_generator import load_manager
 from app.services.workload_manager import check_kv_demo_guard, get_gpu_status, get_vllm_status
 
 router = APIRouter()
+
+_DATA_PLANE_CACHE: Dict[str, Any] = {"ts": 0.0, "payload": None}
 
 
 class ConfigUpdate(BaseModel):
@@ -45,6 +49,73 @@ def get_health():
             "tenant_b": get_vllm_status("tenant_b"),
         },
     }
+
+
+@router.get("/health/data-plane")
+def get_unified_data_plane(refresh: bool = Query(False)):
+    """Live snapshot of DDN Infinia unified data plane services (S3, KV Cache, POSIX) via redcli."""
+    now = time.time()
+    if not refresh and _DATA_PLANE_CACHE["payload"] and (now - _DATA_PLANE_CACHE["ts"]) < 30.0:
+        return _DATA_PLANE_CACHE["payload"]
+
+    t0 = time.perf_counter()
+    cfg = load_config()
+    t_a = get_tenant_config("tenant_a")
+    tenant_name = t_a.get("name", "red")
+
+    services: List[Dict[str, Any]] = []
+    cluster_name = "cluster-1"
+    kvcache_enabled = False
+    error_msg: Optional[str] = None
+
+    try:
+        rc1, out1, err1 = ssh_exec(f"redcli service list -t {tenant_name} -o json", timeout=15)
+        raw_svc = strip_ansi(out1 or "")
+        json_start = raw_svc.find("{")
+        if rc1 == 0 and json_start >= 0:
+            parsed = json.loads(raw_svc[json_start:])
+            items = parsed.get("data", {}).get("items") or []
+            for it in items:
+                scope = str(it.get("scope") or "")
+                if "/" in scope:
+                    cluster_name = scope.split("/")[0]
+                proto = str(it.get("protocol") or "").lower()
+                if proto == "kvcache":
+                    kvcache_enabled = True
+                services.append({
+                    "name": it.get("name", ""),
+                    "protocol": proto,
+                    "service_type": it.get("servicetype", ""),
+                    "dataset": it.get("dataset", ""),
+                    "dp_profile": it.get("dpprofile", ""),
+                    "scope": scope,
+                    "used_bytes": int(it.get("used_bytes") or 0),
+                    "quota_bytes": int(it.get("bulk_quota") or 0),
+                })
+
+        rc2, out2, _ = ssh_exec("redcli cluster tunable kvcache status", timeout=10)
+        if rc2 == 0 and "enabled" in strip_ansi(out2 or "").lower():
+            kvcache_enabled = True
+    except Exception as exc:
+        error_msg = str(exc)
+
+    # Sort S3 -> KV Cache -> POSIX for clean executive display
+    order = {"s3": 0, "kvcache": 1, "posix": 2}
+    services.sort(key=lambda s: (order.get(s.get("protocol", ""), 9), s.get("name", "")))
+
+    payload = {
+        "cluster": cluster_name,
+        "tenant": tenant_name,
+        "kvcache_enabled": kvcache_enabled,
+        "services": services,
+        "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        "checked_at": now,
+        "error": error_msg,
+    }
+    if not error_msg:
+        _DATA_PLANE_CACHE["ts"] = now
+        _DATA_PLANE_CACHE["payload"] = payload
+    return payload
 
 
 @router.get("/config")
