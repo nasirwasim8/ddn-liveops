@@ -365,7 +365,9 @@ def real_step2_kill_vllm(tenant_key: str = "tenant_a") -> Dict[str, Any]:
     t0 = time.perf_counter()
     worker = load_manager.get(tenant_key)
     was_running = worker.running
+    prev_mode = worker.workload_mode
     prev_profile = worker.prompt_profile
+    prev_interval = worker.interval_sec
     if was_running:
         worker.stop()
     res = stop_liveops_vllm(tenant_key)
@@ -375,7 +377,9 @@ def real_step2_kill_vllm(tenant_key: str = "tenant_a") -> Dict[str, Any]:
         _ACTIVE_REAL_CKPT[tenant_key] = {}
     _ACTIVE_REAL_CKPT[tenant_key]["stop_ms"] = stop_ms
     _ACTIVE_REAL_CKPT[tenant_key]["was_running"] = was_running
+    _ACTIVE_REAL_CKPT[tenant_key]["workload_mode"] = prev_mode
     _ACTIVE_REAL_CKPT[tenant_key]["prompt_profile"] = prev_profile
+    _ACTIVE_REAL_CKPT[tenant_key]["interval_sec"] = prev_interval
 
     metrics_store.record_event(
         category="checkpoint",
@@ -476,12 +480,16 @@ def real_step3_restart_and_restore(tenant_key: str = "tenant_a") -> Dict[str, An
         duration_ms=total_rto_ms,
     )
 
-    # Automatically resume Tenant A continuous inference workload so the Runtime Dashboard resumes live plotting
+    # Automatically resume Tenant A continuous inference workload in its exact prior mode
+    # (e.g., agentic_trace_replay or vllm_inference) so Runtime Dashboard & Activity resume seamlessly
     worker = load_manager.get(tenant_key)
+    resume_mode = state.get("workload_mode") or worker.workload_mode or "vllm_inference"
+    if resume_mode not in ("vllm_inference", "agentic_trace_replay", "s3_soak"):
+        resume_mode = "vllm_inference"
     if not worker.running:
         worker.start(
-            workload_mode="vllm_inference",
-            interval_sec=3.0,
+            workload_mode=resume_mode,
+            interval_sec=float(state.get("interval_sec", 3.0)),
             object_kb=256,
             prompt_profile=state.get("prompt_profile", "medium"),
         )
