@@ -420,16 +420,20 @@ def real_step3_restart_and_restore(tenant_key: str = "tenant_a") -> Dict[str, An
     # 3b. Send a real streaming prompt (Session #1) so LMCache restores KV blocks from Infinia S3
     t_restore = time.perf_counter()
     first_token_time = None
-    prompt = _build_realistic_prompt(1, "medium")
+    prompt_res = _build_realistic_prompt(1, "medium")
+    prompt = prompt_res[0] if isinstance(prompt_res, tuple) else str(prompt_res)
+    restore_payload: Dict[str, Any] = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 32,
+        "temperature": 0.1,
+        "stream": True,
+    }
+    if "qwen3" in model.lower():
+        restore_payload["chat_template_kwargs"] = {"enable_thinking": False}
     with requests.post(
         f"http://127.0.0.1:{port}/v1/chat/completions",
-        json={
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": 32,
-            "temperature": 0.1,
-            "stream": True,
-        },
+        json=restore_payload,
         stream=True,
         timeout=60,
     ) as resp:
