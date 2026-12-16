@@ -434,7 +434,7 @@ export default function RuntimeDashboard() {
                       }`}
                     >
                       <span className={`h-1.5 w-1.5 rounded-full ${isKv || isS3 ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-                      {isKv ? '1-Way · Uncompressed' : isS3 ? `${usedGb} GB` : 'Configured'}
+                      {isKv ? 'Enabled' : isS3 ? `${usedGb} GB` : 'Configured'}
                     </span>
                     {isKv && (
                       <div className="mt-0.5 font-mono text-[10px] text-slate-400">
