@@ -141,6 +141,43 @@ def run_admin_operation(req: AdminOpRequest):
                     raise RuntimeError(f"redcli dataset show failed (rc={rc}): {cleaned[:240]}")
                 detail = f"Inspected native KV Cache dataset '{ds_name}' (flavor: kvcache · profile: DEFAULT_KVCACHE_1 · compression: 0)"
                 cli_output = cleaned
+            elif op == "list_services":
+                tname = tcfg.get("name", "red")
+                cmd = f"redcli service list -t {tname}"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=20)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli service list failed (rc={rc}): {cleaned[:240]}")
+                detail = f"Listed unified data plane services (S3, KV Cache, POSIX) on tenant '{tname}'"
+                cli_output = cleaned
+            elif op == "kvcache_status":
+                cmd = "redcli cluster tunable kvcache status"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=15)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli kvcache status failed (rc={rc}): {cleaned[:240]}")
+                detail = "Verified cluster-wide Native KV Cache feature status"
+                cli_output = cleaned
+            elif op == "dataset_profiles":
+                cmd = "redcli dataset profile list"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=15)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli dataset profile list failed (rc={rc}): {cleaned[:240]}")
+                detail = "Listed per-IO data protection profiles (DEFAULT_KVCACHE_1 1way vs parity profiles)"
+                cli_output = cleaned
+            elif op == "kvcache_tunables":
+                cmd = "redcli cluster tunable list | grep kvcache"
+                cli_command = cmd
+                rc, out, err = ssh_exec(cmd, timeout=15)
+                cleaned = strip_ansi(out or err or "").strip()
+                if rc != 0:
+                    raise RuntimeError(f"redcli kvcache tunables failed (rc={rc}): {cleaned[:240]}")
+                detail = "Inspected cluster KV Cache eviction policy & threshold tunables"
+                cli_output = cleaned
             else:
                 raise HTTPException(status_code=400, detail=f"Unsupported admin operation: {op}")
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cpu, Database, FolderPlus, History, ListChecks, ShieldAlert, Sliders, Terminal, Trash2, UserCheck } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, Cpu, Database, FolderPlus, History, Layers, ListChecks, Play, ShieldAlert, Sliders, Terminal, Trash2, UserCheck } from 'lucide-react';
 import { api } from '../api/client';
 
 const ADMIN_OPS = [
@@ -10,6 +10,45 @@ const ADMIN_OPS = [
   { id: 'create_user', label: 'Create Tenant User', desc: 'Adds a new tenant user via Infinia redcli', icon: UserCheck },
   { id: 'enable_versioning', label: 'Enable & Verify Versioning', desc: 'Enables and verifies S3 bucket versioning (supported in Infinia 2.5)', icon: History },
   { id: 'list_tenants', label: 'Query Cluster Tenants', desc: 'Queries /redapi/v1 management API under load', icon: ListChecks },
+];
+
+const DATA_PLANE_INSPECTIONS = [
+  {
+    id: 'list_services',
+    label: 'List Unified Data Services (S3 + KV + POSIX)',
+    cmd: 'redcli service list -t red',
+    desc: 'Shows S3 (redobj), Native KV Cache (liveops-kv-svc), and POSIX running on one data plane.',
+  },
+  {
+    id: 'kvcache_status',
+    label: 'Verify Cluster KV Cache Enabled',
+    cmd: 'redcli cluster tunable kvcache status',
+    desc: 'Confirms native KV Cache data services are enabled on cluster-1.',
+  },
+  {
+    id: 'dataset_profiles',
+    label: 'Compare Per-IO Protection Profiles',
+    cmd: 'redcli dataset profile list',
+    desc: 'Shows DEFAULT_KVCACHE_1 (1way, 0 spares) alongside 2parity/3parity S3 profiles.',
+  },
+  {
+    id: 'inspect_kvcache',
+    label: 'Inspect Native KV Cache Dataset',
+    cmd: 'redcli dataset show liveops-kv-native -t red -s red',
+    desc: 'Verifies flavor=kvcache, profile=DEFAULT_KVCACHE_1, compression=0, ec_nparity=0.',
+  },
+  {
+    id: 'list_buckets',
+    label: 'List Tenant S3 Buckets & Usage',
+    cmd: 'redcli s3 bucket list -t red -s red -u s3user',
+    desc: 'Lists live S3 buckets and consumed capacity under tenant red.',
+  },
+  {
+    id: 'kvcache_tunables',
+    label: 'Inspect KV Cache Eviction Tunables',
+    cmd: 'redcli cluster tunable list | grep kvcache',
+    desc: 'Displays EVICT_OLDEST policy, 80%/60% watermarks, and metrics status.',
+  },
 ];
 
 interface CliEntry {
@@ -27,6 +66,18 @@ export default function AdminOpsPage() {
   const [cliLog, setCliLog] = useState<CliEntry[]>([]);
   const [runningOp, setRunningOp] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [showInspections, setShowInspections] = useState(false);
+  const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  const copyCommand = async (cmd: string) => {
+    try {
+      await navigator.clipboard.writeText(cmd);
+      setCopiedCmd(cmd);
+      setTimeout(() => setCopiedCmd((prev) => (prev === cmd ? null : prev)), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const runOp = async (opId: string) => {
     setRunningOp(opId);
@@ -117,6 +168,89 @@ export default function AdminOpsPage() {
             </button>
           );
         })}
+      </div>
+
+      {/* Collapsible Unified Data Plane & KV Cache CLI Inspections (On-Demand for Core Storage Admins) */}
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-2xs overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowInspections((v) => !v)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left hover:bg-slate-50/80 transition"
+        >
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200/80">
+              <Layers className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-semibold text-slate-900">
+                  Unified Data Plane &amp; KV Cache CLI Inspections
+                </span>
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700">
+                  6 Live redcli Commands · S3 + KV Cache
+                </span>
+              </div>
+              <p className="text-xs text-slate-500">
+                On-demand CLI commands to prove S3 &amp; Native KV Cache services, per-IO protection profiles, and eviction policies live.
+              </p>
+            </div>
+          </div>
+          {showInspections ? (
+            <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+          )}
+        </button>
+
+        {showInspections && (
+          <div className="border-t border-slate-100 bg-slate-50/50 p-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+            {DATA_PLANE_INSPECTIONS.map((item) => {
+              const isRunning = runningOp === item.id;
+              const isCopied = copiedCmd === item.cmd;
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-slate-200/90 bg-white p-3 space-y-2 shadow-2xs"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900">{item.label}</div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">{item.desc}</div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={runningOp !== null}
+                      onClick={() => runOp(item.id)}
+                      className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-40 shrink-0 transition"
+                    >
+                      <Play className="h-3 w-3" />
+                      {isRunning ? 'Running...' : 'Run Live'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono text-emerald-300">
+                    <span className="truncate">$ {item.cmd}</span>
+                    <button
+                      type="button"
+                      onClick={() => copyCommand(item.cmd)}
+                      title="Copy exact redcli command"
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-sans font-medium text-slate-300 hover:bg-slate-800 hover:text-white shrink-0 transition"
+                    >
+                      {isCopied ? (
+                        <>
+                          <Check className="h-3 w-3 text-emerald-400" /> Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3 w-3" /> Copy
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Runtime Live CLI Monitor */}
