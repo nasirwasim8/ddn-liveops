@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, Copy, Cpu, Database, FolderPlus, History, Layers, ListChecks, Play, ShieldAlert, Sliders, Terminal, Trash2, UserCheck } from 'lucide-react';
 import { api } from '../api/client';
 
@@ -68,6 +68,13 @@ export default function AdminOpsPage() {
   const [error, setError] = useState('');
   const [showInspections, setShowInspections] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+  const cliScrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (cliScrollRef.current) {
+      cliScrollRef.current.scrollTop = cliScrollRef.current.scrollHeight;
+    }
+  }, [cliLog]);
 
   const copyCommand = async (cmd: string) => {
     try {
@@ -269,7 +276,7 @@ export default function AdminOpsPage() {
             </button>
           )}
         </div>
-        <div className="max-h-60 overflow-y-auto font-mono text-xs leading-relaxed space-y-3">
+        <div ref={cliScrollRef} className="max-h-72 overflow-y-auto font-mono text-xs leading-relaxed space-y-3 scroll-smooth">
           {cliLog.length === 0 ? (
             <div className="text-slate-500">
               $ Waiting for admin task... Click any button above to execute and inspect the live command & response.
