@@ -13,10 +13,17 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, formatDuration } from '../api/client';
-import FairShareQosCard from '../components/FairShareQosCard';
+import FairShareQosCard, { QosPrioritySnapshot } from '../components/FairShareQosCard';
+
+const QOS_WEIGHT: Record<'high' | 'med' | 'low', { label: string; weight: string; rank: number }> = {
+  high: { label: 'HIGH', weight: '3×', rank: 3 },
+  med: { label: 'MED', weight: '2×', rank: 2 },
+  low: { label: 'LOW', weight: '1×', rank: 1 },
+};
 
 export default function WorkloadsPage() {
   const [data, setData] = useState<any>(null);
+  const [qosPriorities, setQosPriorities] = useState<QosPrioritySnapshot | null>(null);
   const [modeA, setModeA] = useState('vllm_inference');
   const [modeB, setModeB] = useState('s3_soak');
   const [profileA, setProfileA] = useState('medium');
@@ -340,18 +347,42 @@ export default function WorkloadsPage() {
           const mode = slot === 'tenant_a' ? modeA : modeB;
           const setMode = slot === 'tenant_a' ? setModeA : setModeB;
           const last = worker?.last_sample;
+          const showQosPill =
+            qosPriorities && (slot === 'tenant_a' || qosPriorities.bProvisioned);
+          const slotPrio = qosPriorities
+            ? slot === 'tenant_a'
+              ? qosPriorities.tenantA
+              : qosPriorities.tenantB
+            : null;
+          const aHigher = qosPriorities
+            ? QOS_WEIGHT[qosPriorities.tenantA].rank >= QOS_WEIGHT[qosPriorities.tenantB].rank
+            : true;
+          const isHigherPrio = slot === 'tenant_a' ? aHigher : !aHigher;
 
           return (
             <div key={slot} className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Cpu className={`h-5 w-5 ${slot === 'tenant_a' ? 'text-blue-600' : 'text-indigo-600'}`} />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Cpu className={`h-5 w-5 ${isHigherPrio ? 'text-teal-600' : 'text-blue-600'}`} />
                   <h2 className="text-base font-semibold text-slate-900">
                     {slot === 'tenant_a' ? 'Job A — Tenant A' : 'Job B — Tenant B'}
                   </h2>
-                  <span className="rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                     {worker?.tenant_name || (slot === 'tenant_a' ? 'red' : 'liveops-tenant-b')}
                   </span>
+                  {showQosPill && slotPrio && (
+                    <span
+                      title="Live Infinia 2.5.1 Fair-Share QoS priority applied cluster-wide to this tenant (adjustable in the Fair-Share QoS panel below)."
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
+                        isHigherPrio
+                          ? 'border-teal-200 bg-teal-50 text-teal-700'
+                          : 'border-blue-200 bg-blue-50 text-blue-700'
+                      }`}
+                    >
+                      <Gauge className="h-3 w-3" />
+                      QoS: {QOS_WEIGHT[slotPrio].label} · {QOS_WEIGHT[slotPrio].weight}
+                    </span>
+                  )}
                 </div>
                 <span
                   className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
@@ -829,7 +860,7 @@ export default function WorkloadsPage() {
       </div>
 
       {/* Fair-Share Quality of Service (QoS) Priority Controls & Contention Proof */}
-      <FairShareQosCard />
+      <FairShareQosCard onQosPrioritiesChange={setQosPriorities} />
 
       {lmcacheDoc && (
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">

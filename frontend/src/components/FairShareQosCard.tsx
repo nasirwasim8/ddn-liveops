@@ -56,7 +56,17 @@ function getPairThemes(pA?: string, pB?: string) {
   };
 }
 
-export default function FairShareQosCard() {
+export interface QosPrioritySnapshot {
+  tenantA: 'high' | 'med' | 'low';
+  tenantB: 'high' | 'med' | 'low';
+  bProvisioned: boolean;
+}
+
+export default function FairShareQosCard({
+  onQosPrioritiesChange,
+}: {
+  onQosPrioritiesChange?: (info: QosPrioritySnapshot) => void;
+} = {}) {
   const [qos, setQos] = useState<any>(null);
   const [duration, setDuration] = useState<number>(30);
   const [busy, setBusy] = useState<string | null>(null);
@@ -67,6 +77,11 @@ export default function FairShareQosCard() {
     try {
       const res = await api.getQosStatus(includeBuckets);
       setQos(res);
+      onQosPrioritiesChange?.({
+        tenantA: normPrio(res?.tenant_a?.priority),
+        tenantB: normPrio(res?.tenant_b?.priority),
+        bProvisioned: Boolean(res?.tenant_b?.provisioned),
+      });
     } catch {
       // ignore transient poll errors
     }
@@ -210,11 +225,11 @@ export default function FairShareQosCard() {
               </button>
             </div>
             <p className="text-xs text-slate-500">
-              Assign live tenant I/O priorities (<span className="font-mono">high 3×</span> /{' '}
-              <span className="font-mono">med 2×</span> / <span className="font-mono">low 1×</span>) and run identical
-              parallel S3 contention on dedicated buckets (
-              <span className={`font-mono ${themeA.text}`}>liveops-qos-a</span> vs{' '}
-              <span className={`font-mono ${themeB.text}`}>liveops-qos-b</span>).
+              Tenant I/O priorities set here apply <strong className="font-semibold text-slate-700">cluster-wide</strong>{' '}
+              (protecting Job A inference from Job B&apos;s Noisy Neighbor burst). Run the equal-pressure S3 contention
+              drill below on dedicated buckets (<span className={`font-mono ${themeA.text}`}>liveops-qos-a</span> vs{' '}
+              <span className={`font-mono ${themeB.text}`}>liveops-qos-b</span>) to quantitatively prove proportional{' '}
+              <span className="font-mono">3:2:1</span> scheduling without GPU bottlenecks.
             </p>
           </div>
         </div>
