@@ -822,7 +822,7 @@ export function openValidationReport(data: any): void {
         </div>
         <div style="display:flex;height:12px;border-radius:999px;overflow:hidden;background:#E2E8F0;margin-bottom:12px;">
           <div style="width:${Number(data.qos_result.tenant_a?.share_pct || 50)}%;background:#2563EB;"></div>
-          <div style="width:${Number(data.qos_result.tenant_b?.share_pct || 50)}%;background:#7C3AED;"></div>
+          <div style="width:${Number(data.qos_result.tenant_b?.share_pct || 50)}%;background:#0D9488;"></div>
         </div>
         <table>
           <thead>
@@ -840,11 +840,11 @@ export function openValidationReport(data: any): void {
               <td class="mono" style="color:#059669;font-weight:700">${esc(data.qos_result.tenant_a?.errors)}</td>
             </tr>
             <tr>
-              <td class="mono" style="font-weight:700;color:#6D28D9">${esc(data.qos_result.tenant_b?.name)}</td>
+              <td class="mono" style="font-weight:700;color:#0F766E">${esc(data.qos_result.tenant_b?.name)}</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.bucket)}</td>
               <td class="mono" style="font-weight:700;text-transform:uppercase">${esc(data.qos_result.tenant_b?.priority)}</td>
               <td class="mono" style="font-weight:700">${Number(data.qos_result.tenant_b?.ops || 0).toLocaleString()}</td>
-              <td class="mono" style="font-weight:700;color:#7C3AED">${esc(data.qos_result.tenant_b?.share_pct)}%</td>
+              <td class="mono" style="font-weight:700;color:#0D9488">${esc(data.qos_result.tenant_b?.share_pct)}%</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.ops_per_sec)}</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.p50_ms)} ms</td>
               <td class="mono" style="color:#059669;font-weight:700">${esc(data.qos_result.tenant_b?.errors)}</td>
