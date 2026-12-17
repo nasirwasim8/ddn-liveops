@@ -111,13 +111,16 @@ def list_explorer_objects(
         if prefix:
             page_kwargs["Prefix"] = prefix
         objs = []
+        total_count = 0
         total_bytes = 0
-        max_total = 5000
+        max_scan = 50000
+        max_display = 1000
         if show_versions:
             paginator = s3.get_paginator("list_object_versions")
             for page in paginator.paginate(**page_kwargs):
                 for item in page.get("Versions", []):
                     sz = int(item.get("Size", 0))
+                    total_count += 1
                     total_bytes += sz
                     objs.append(
                         {
@@ -129,15 +132,16 @@ def list_explorer_objects(
                             "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
                         }
                     )
-                    if len(objs) >= max_total:
+                    if total_count >= max_scan:
                         break
-                if len(objs) >= max_total:
+                if total_count >= max_scan:
                     break
         else:
             paginator = s3.get_paginator("list_objects_v2")
             for page in paginator.paginate(**page_kwargs):
                 for item in page.get("Contents", []):
                     sz = int(item.get("Size", 0))
+                    total_count += 1
                     total_bytes += sz
                     objs.append(
                         {
@@ -147,9 +151,9 @@ def list_explorer_objects(
                             "last_modified": item["LastModified"].isoformat() if item.get("LastModified") else "",
                         }
                     )
-                    if len(objs) >= max_total:
+                    if total_count >= max_scan:
                         break
-                if len(objs) >= max_total:
+                if total_count >= max_scan:
                     break
         # Most recent first; for versioned views keep numeric VersionId ordering (v10 > v9 > v2 > v1)
         def _ver_sort_key(x):
@@ -162,9 +166,10 @@ def list_explorer_objects(
             "mode": "live",
             "bucket": bucket,
             "show_versions": show_versions,
-            "count": len(objs),
+            "count": total_count,
+            "displayed": min(len(objs), max_display),
             "total_bytes": total_bytes,
-            "objects": objs,
+            "objects": objs[:max_display],
         }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
