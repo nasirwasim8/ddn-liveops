@@ -1,0 +1,496 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeftRight,
+  CheckCircle2,
+  Database,
+  Gauge,
+  Info,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import { api } from '../api/client';
+
+const PRIO_OPTIONS: { id: 'high' | 'med' | 'low'; label: string; weight: string }[] = [
+  { id: 'high', label: 'High', weight: '3×' },
+  { id: 'med', label: 'Med', weight: '2×' },
+  { id: 'low', label: 'Low', weight: '1×' },
+];
+
+function normPrio(p?: string): 'high' | 'med' | 'low' {
+  const low = (p || '').toLowerCase();
+  if (low === 'high') return 'high';
+  if (low === 'low') return 'low';
+  return 'med';
+}
+
+export default function FairShareQosCard() {
+  const [qos, setQos] = useState<any>(null);
+  const [duration, setDuration] = useState<number>(30);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const [showInfo, setShowInfo] = useState(false);
+
+  const loadStatus = async (includeBuckets = true) => {
+    try {
+      const res = await api.getQosStatus(includeBuckets);
+      setQos(res);
+    } catch {
+      // ignore transient poll errors
+    }
+  };
+
+  useEffect(() => {
+    loadStatus(true);
+  }, []);
+
+  // Poll rapidly (1.5s) while a QoS contention drill is actively running
+  useEffect(() => {
+    if (!qos?.running) return;
+    const id = setInterval(() => loadStatus(false), 1500);
+    return () => clearInterval(id);
+  }, [qos?.running]);
+
+  // Refresh bucket counts once right when drill transitions from running -> complete
+  const [wasRunning, setWasRunning] = useState(false);
+  useEffect(() => {
+    if (qos?.running) {
+      setWasRunning(true);
+    } else if (wasRunning) {
+      setWasRunning(false);
+      loadStatus(true);
+    }
+  }, [qos?.running]);
+
+  const setPriority = async (tenantKey: 'tenant_a' | 'tenant_b', prio: 'high' | 'med' | 'low') => {
+    setBusy(`prio-${tenantKey}-${prio}`);
+    setError('');
+    try {
+      await api.setQosPriority(tenantKey, prio);
+      await loadStatus(false);
+    } catch (e: any) {
+      setError(e.message || 'Failed to update QoS priority.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const swapPriorities = async () => {
+    if (!qos?.tenant_b?.provisioned || qos?.running) return;
+    setBusy('swap');
+    setError('');
+    try {
+      const curA = normPrio(qos?.tenant_a?.priority);
+      const curB = normPrio(qos?.tenant_b?.priority);
+      const nextA: 'high' | 'low' = curA === 'high' ? 'low' : 'high';
+      const nextB: 'high' | 'low' = curA === 'high' ? 'high' : curB === 'low' ? 'high' : 'low';
+      await api.setQosPriority('tenant_a', nextA);
+      await api.setQosPriority('tenant_b', nextB);
+      await loadStatus(false);
+    } catch (e: any) {
+      setError(e.message || 'Failed to swap tenant priorities.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startDrill = async () => {
+    setBusy('start');
+    setError('');
+    try {
+      await api.startQosDrill(duration, 12);
+      await loadStatus(false);
+    } catch (e: any) {
+      setError(e.message || 'Failed to start Fair-Share QoS drill.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const stopDrill = async () => {
+    setBusy('stop');
+    try {
+      await api.stopQosDrill();
+      await loadStatus(false);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const cleanupBuckets = async () => {
+    setBusy('cleanup');
+    setError('');
+    try {
+      await api.cleanupQosBuckets();
+      await loadStatus(true);
+    } catch (e: any) {
+      setError(e.message || 'Failed to clean QoS buckets.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const bProvisioned = Boolean(qos?.tenant_b?.provisioned);
+  const isRunning = Boolean(qos?.running);
+  const prioA = normPrio(qos?.tenant_a?.priority);
+  const prioB = normPrio(qos?.tenant_b?.priority);
+  const credits = qos?.credits || {};
+  const lastRes = qos?.last_result;
+  const prog = qos?.progress || {};
+  const bucketA = qos?.buckets?.tenant_a;
+  const bucketB = qos?.buckets?.tenant_b;
+
+  const liveTotal = Math.max(1, (prog.tenant_a_ops || 0) + (prog.tenant_b_ops || 0));
+  const liveShareA = Math.round(((prog.tenant_a_ops || 0) / liveTotal) * 100);
+  const liveShareB = 100 - liveShareA;
+
+  return (
+    <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-200/70">
+            <Gauge className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                Fair-Share Quality of Service (QoS) Contention Proof
+              </h2>
+              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-indigo-700">
+                c2s_credit_high: {credits.c2s_credit_high || '—'} · low: {credits.c2s_credit_low || '—'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowInfo((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-blue-600 transition"
+              >
+                <Info className="h-3.5 w-3.5" />
+                <span>How Fair-Share QoS Works</span>
+              </button>
+            </div>
+            <p className="text-xs text-slate-500">
+              Assign live tenant I/O priorities (<span className="font-mono">high 3×</span> /{' '}
+              <span className="font-mono">med 2×</span> / <span className="font-mono">low 1×</span>) and run identical
+              parallel S3 contention on dedicated buckets (<span className="font-mono text-blue-700">liveops-qos-a</span>{' '}
+              vs <span className="font-mono text-violet-700">liveops-qos-b</span>).
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          disabled={isRunning || busy !== null}
+          onClick={() => loadStatus(true)}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
+          Refresh
+        </button>
+      </div>
+
+      {showInfo && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs leading-relaxed text-slate-700 space-y-1">
+          <p>
+            <strong className="text-blue-900">Proportional Fair-Share Scheduling (Infinia 2.5.1):</strong>{' '}
+            Every S3/POSIX request inherits its owning tenant&apos;s I/O priority (<span className="font-mono">high</span> = 3× share,{' '}
+            <span className="font-mono">medium</span> = 2× share, <span className="font-mono">low</span> = 1× baseline). During cluster contention, high-priority tenants receive ~2–3× the throughput share while credit-based admission control ensures lower-priority tenants are <strong>never starved</strong>.
+          </p>
+          <p className="text-slate-600">
+            <strong className="text-slate-800">Dedicated Explorer-Visible Buckets:</strong> Runs 12 identical 512 KB S3 PUT threads per tenant against{' '}
+            <span className="font-mono">liveops-qos-a</span> and <span className="font-mono">liveops-qos-b</span> without touching KV-cache buckets. Objects remain in both buckets afterward so you can visually confirm the proportional object count difference inside <strong>Infinia Explorer</strong> — or swap priorities (<span className="font-mono">A ↔ B</span>) and watch the lead reverse live.
+          </p>
+        </div>
+      )}
+
+      {(error || qos?.last_error) && (
+        <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>{error || qos?.last_error}</span>
+        </div>
+      )}
+
+      {!bProvisioned && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+          <strong>Prerequisite:</strong> Onboard <strong>Tenant B (liveops-tenant-b)</strong> first on{' '}
+          <strong>Live Tenant Onboarding</strong> to enable multi-tenant Fair-Share QoS priority controls and the live contention drill.
+        </div>
+      )}
+
+      {/* Live Tenant Priority Selector Row */}
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_auto_1fr] items-center">
+        {/* Tenant A Priority */}
+        <div className="rounded-xl border border-blue-200/80 bg-blue-50/30 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-900">
+              Tenant A <span className="font-mono text-blue-700">({qos?.tenant_a?.name || 'red'})</span>
+            </div>
+            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-500">
+              <Database className="h-3 w-3 text-blue-600" />
+              liveops-qos-a · {bucketA?.count ?? 0} obj
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {PRIO_OPTIONS.map((opt) => {
+              const active = prioA === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={isRunning || busy !== null}
+                  onClick={() => setPriority('tenant_a', opt.id)}
+                  className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-2xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  } disabled:opacity-50`}
+                >
+                  {opt.label} <span className="opacity-80 font-mono text-[10px]">({opt.weight})</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Swap Priorities Button */}
+        <div className="flex justify-center">
+          <button
+            type="button"
+            disabled={!bProvisioned || isRunning || busy !== null}
+            onClick={swapPriorities}
+            title="Swap Tenant A & Tenant B priorities (e.g. High ↔ Low) to prove dynamic QoS reversal"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40 transition"
+          >
+            <ArrowLeftRight className="h-3.5 w-3.5" />
+            {busy === 'swap' ? 'Swapping...' : 'Swap A ↔ B'}
+          </button>
+        </div>
+
+        {/* Tenant B Priority */}
+        <div className="rounded-xl border border-violet-200/80 bg-violet-50/30 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-semibold text-slate-900">
+              Tenant B <span className="font-mono text-violet-700">({qos?.tenant_b?.name || 'liveops-tenant-b'})</span>
+            </div>
+            <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-500">
+              <Database className="h-3 w-3 text-violet-600" />
+              liveops-qos-b · {bucketB?.count ?? 0} obj
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {PRIO_OPTIONS.map((opt) => {
+              const active = bProvisioned && prioB === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  disabled={!bProvisioned || isRunning || busy !== null}
+                  onClick={() => setPriority('tenant_b', opt.id)}
+                  className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
+                    active
+                      ? 'bg-violet-600 text-white shadow-2xs'
+                      : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  } disabled:opacity-40`}
+                >
+                  {opt.label} <span className="opacity-80 font-mono text-[10px]">({opt.weight})</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Duration Selector + Action Buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-500">Contention Duration:</span>
+          {[15, 30, 60].map((sec) => (
+            <button
+              key={sec}
+              type="button"
+              disabled={isRunning}
+              onClick={() => setDuration(sec)}
+              className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                duration === sec
+                  ? 'bg-slate-900 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              } disabled:opacity-50`}
+            >
+              {sec}s{sec === 30 ? ' (Default)' : ''}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isRunning ? (
+            <button
+              type="button"
+              disabled={!bProvisioned || busy !== null}
+              onClick={startDrill}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
+            >
+              <Play className="h-3.5 w-3.5" />
+              {busy === 'start' ? 'Starting...' : `Run ${duration}s Fair-Share QoS Drill`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={stopDrill}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50 transition"
+            >
+              <Square className="h-3.5 w-3.5" />
+              Stop Drill
+            </button>
+          )}
+
+          <button
+            type="button"
+            disabled={isRunning || busy !== null || ((bucketA?.count || 0) === 0 && (bucketB?.count || 0) === 0 && !lastRes)}
+            onClick={cleanupBuckets}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 transition"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {busy === 'cleanup' ? 'Cleaning...' : 'Clean QoS Buckets'}
+          </button>
+        </div>
+      </div>
+
+      {/* Live Running Contention Scoreboard */}
+      {isRunning && (
+        <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-rose-600">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-600" />
+                </span>
+                Live Contention
+              </span>
+              <span className="font-semibold text-slate-800">
+                12 threads/tenant · 512 KB S3 PUT storm on <span className="font-mono">liveops-qos-a</span> &amp;{' '}
+                <span className="font-mono">liveops-qos-b</span>
+              </span>
+            </div>
+            <span className="font-mono font-semibold text-blue-700">
+              {prog.elapsed_sec}s / {prog.duration_sec}s ({prog.pct}%)
+            </span>
+          </div>
+
+          {/* Progress Bar */}
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+            <div
+              className="h-full rounded-full bg-blue-600 transition-all duration-500"
+              style={{ width: `${prog.pct}%` }}
+            />
+          </div>
+
+          {/* Live Share Split Bar */}
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] font-semibold">
+              <span className="text-blue-700">
+                Tenant A ({prioA.toUpperCase()}): {(prog.tenant_a_ops || 0).toLocaleString()} ops ({liveShareA}%)
+              </span>
+              <span className="text-violet-700">
+                Tenant B ({prioB.toUpperCase()}): {(prog.tenant_b_ops || 0).toLocaleString()} ops ({liveShareB}%)
+              </span>
+            </div>
+            <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+              <div className="bg-blue-600 transition-all duration-500" style={{ width: `${liveShareA}%` }} />
+              <div className="bg-violet-500 transition-all duration-500" style={{ width: `${liveShareB}%` }} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Completed Contention Results Card */}
+      {!isRunning && lastRes && (
+        <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-blue-50/40 via-white to-emerald-50/50 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                Fair-Share QoS Contention Verified ({lastRes.duration_sec}s · 12 threads/tenant)
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-blue-600 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
+                {lastRes.fair_share_ratio}× Fair-Share Advantage (
+                {lastRes.leader === 'tenant_a' ? lastRes.tenant_a.name : lastRes.tenant_b.name})
+              </span>
+              {lastRes.zero_starvation && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Zero Starvation · 0 Errors
+                </span>
+              )}
+            </div>
+          </div>
+
+          {/* Visual Proportional Share Split Bar */}
+          <div className="space-y-1">
+            <div className="flex justify-between text-[11px] font-semibold">
+              <span className="text-blue-700">
+                {lastRes.tenant_a.name} [{String(lastRes.tenant_a.priority).toUpperCase()}] · {lastRes.tenant_a.share_pct}% share
+              </span>
+              <span className="text-violet-700">
+                {lastRes.tenant_b.name} [{String(lastRes.tenant_b.priority).toUpperCase()}] · {lastRes.tenant_b.share_pct}% share
+              </span>
+            </div>
+            <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
+              <div className="bg-blue-600" style={{ width: `${lastRes.tenant_a.share_pct}%` }} />
+              <div className="bg-violet-500" style={{ width: `${lastRes.tenant_b.share_pct}%` }} />
+            </div>
+          </div>
+
+          {/* Side-by-side Metrics */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {[
+              { key: 'a', d: lastRes.tenant_a, color: 'text-blue-700', border: 'border-blue-200/80' },
+              { key: 'b', d: lastRes.tenant_b, color: 'text-violet-700', border: 'border-violet-200/80' },
+            ].map(({ key, d, color, border }) => (
+              <div key={key} className={`rounded-lg border ${border} bg-white p-3 space-y-1.5`}>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-900">
+                    {d.name}{' '}
+                    <span className={`font-mono uppercase ${color}`}>({d.priority})</span>
+                  </span>
+                  <span className="font-mono text-[10.5px] text-slate-500">{d.bucket}</span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-0.5">
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400">Objects / Ops</div>
+                    <div className={`font-mono text-sm font-bold ${color}`}>{Number(d.ops).toLocaleString()}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400">Ops / Sec</div>
+                    <div className="font-mono text-sm font-bold text-slate-900">{d.ops_per_sec}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] uppercase text-slate-400">Median p50</div>
+                    <div className="font-mono text-sm font-bold text-slate-900">{d.p50_ms} ms</div>
+                  </div>
+                </div>
+                <div className="text-[10.5px] text-slate-500 font-mono">
+                  Tail p99: {d.p99_ms} ms · Data written: {d.total_mb} MB · Errors: {d.errors}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="text-[11px] text-slate-600">
+            Objects are preserved in <span className="font-mono font-semibold text-blue-700">liveops-qos-a</span> (
+            <strong>{Number(lastRes.tenant_a.ops).toLocaleString()}</strong> objects) and{' '}
+            <span className="font-mono font-semibold text-violet-700">liveops-qos-b</span> (
+            <strong>{Number(lastRes.tenant_b.ops).toLocaleString()}</strong> objects) — open{' '}
+            <strong>Infinia Explorer</strong> to visually verify the Fair-Share object split live.
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

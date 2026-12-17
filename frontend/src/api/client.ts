@@ -221,6 +221,15 @@ export const api = {
   searchTags: (q: string) => req<any>(`/tags/search?q=${encodeURIComponent(q)}`),
   resetTagsBucket: () => req<any>('/tags/reset', { method: 'DELETE' }),
 
+  getQosStatus: (includeBuckets = true) =>
+    req<any>(`/qos/status?include_buckets=${includeBuckets ? 'true' : 'false'}`),
+  setQosPriority: (tenant_key: 'tenant_a' | 'tenant_b', priority: 'high' | 'med' | 'low') =>
+    req<any>('/qos/priority', { method: 'POST', body: JSON.stringify({ tenant_key, priority }) }),
+  startQosDrill: (duration_sec = 30, threads_per_tenant = 12) =>
+    req<any>('/qos/drill/start', { method: 'POST', body: JSON.stringify({ duration_sec, threads_per_tenant }) }),
+  stopQosDrill: () => req<any>('/qos/drill/stop', { method: 'POST' }),
+  cleanupQosBuckets: () => req<any>('/qos/cleanup', { method: 'DELETE' }),
+
   resetEnv: (clear_tenant_a_metrics = false, delete_tenant_b_objects = true) =>
     req<any>('/reset', {
       method: 'POST',

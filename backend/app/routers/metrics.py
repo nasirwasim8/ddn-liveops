@@ -131,7 +131,16 @@ def get_report_data(hours: float = Query(24.0, ge=0.05, le=168.0)):
         "points": chart_points,
         "events": events,
         "checkpoints": checkpoints,
+        "qos_result": _get_qos_result(),
     }
+
+
+def _get_qos_result():
+    try:
+        from app.routers.qos import get_latest_qos_result
+        return get_latest_qos_result()
+    except Exception:
+        return None
 
 
 @router.get("/events")

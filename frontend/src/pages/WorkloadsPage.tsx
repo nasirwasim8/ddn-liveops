@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { api, formatDuration } from '../api/client';
+import FairShareQosCard from '../components/FairShareQosCard';
 
 export default function WorkloadsPage() {
   const [data, setData] = useState<any>(null);
@@ -826,6 +827,9 @@ export default function WorkloadsPage() {
           );
         })}
       </div>
+
+      {/* Fair-Share Quality of Service (QoS) Priority Controls & Contention Proof */}
+      <FairShareQosCard />
 
       {lmcacheDoc && (
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">

@@ -193,7 +193,7 @@ export default function RuntimeDashboard() {
     for (const ev of events) {
       if (ev.ts < minTs || ev.ts > maxTs) continue;
       const last = visibleMarkers[visibleMarkers.length - 1];
-      const isPriority = ev.category === 'noisy' || ev.category === 'chat' || ev.category === 'tags' || ev.category === 'checkpoint' || ev.category === 'restore';
+      const isPriority = ev.category === 'noisy' || ev.category === 'chat' || ev.category === 'tags' || ev.category === 'qos' || ev.category === 'checkpoint' || ev.category === 'restore';
       const needed = isPriority ? prioritySpacing : minSpacing;
       if (!last || ev.ts - last.ts >= needed) {
         visibleMarkers.push(ev);
@@ -815,7 +815,7 @@ export default function RuntimeDashboard() {
                   Red Dashed Vertical Lines (Operational Event Markers)
                 </div>
                 <p className="mt-1 leading-relaxed text-slate-600">
-                  Exact timestamps of live operations — <span className="font-mono">ADMIN</span>, <span className="font-mono">TENANT</span>, <span className="font-mono">BULK</span>, <span className="font-mono">NOISY START/STOP</span>, <span className="font-mono">CHAT</span>, <span className="font-mono">TAGS</span>, <span className="font-mono">VERSIONING</span>, <span className="font-mono">CHECKPOINT</span>, <span className="font-mono">RESTORE</span> — overlaid directly on telemetry to verify zero-disruption execution.
+                  Exact timestamps of live operations — <span className="font-mono">ADMIN</span>, <span className="font-mono">TENANT</span>, <span className="font-mono">BULK</span>, <span className="font-mono">NOISY START/STOP</span>, <span className="font-mono">QOS</span>, <span className="font-mono">CHAT</span>, <span className="font-mono">TAGS</span>, <span className="font-mono">VERSIONING</span>, <span className="font-mono">CHECKPOINT</span>, <span className="font-mono">RESTORE</span> — overlaid directly on telemetry to verify zero-disruption execution.
                 </p>
               </div>
             </div>
