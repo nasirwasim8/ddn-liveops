@@ -21,7 +21,11 @@ const QOS_WEIGHT: Record<'high' | 'med' | 'low', { label: string; weight: string
   low: { label: 'LOW', weight: '1×', rank: 1 },
 };
 
-export default function WorkloadsPage() {
+export default function WorkloadsPage({
+  onNavigate,
+}: {
+  onNavigate?: (tab: string) => void;
+} = {}) {
   const [data, setData] = useState<any>(null);
   const [qosPriorities, setQosPriorities] = useState<QosPrioritySnapshot | null>(null);
   const [modeA, setModeA] = useState('vllm_inference');
@@ -863,7 +867,7 @@ export default function WorkloadsPage() {
       </div>
 
       {/* Fair-Share Quality of Service (QoS) Priority Controls & Contention Proof */}
-      <FairShareQosCard onQosPrioritiesChange={setQosPriorities} />
+      <FairShareQosCard onQosPrioritiesChange={setQosPriorities} onNavigate={onNavigate} />
 
       {lmcacheDoc && (
         <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-3">

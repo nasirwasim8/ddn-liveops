@@ -52,8 +52,10 @@ export interface QosPrioritySnapshot {
 
 export default function FairShareQosCard({
   onQosPrioritiesChange,
+  onNavigate,
 }: {
   onQosPrioritiesChange?: (info: QosPrioritySnapshot) => void;
+  onNavigate?: (tab: string) => void;
 } = {}) {
   const [qos, setQos] = useState<any>(null);
   const [duration, setDuration] = useState<number>(30);
@@ -256,7 +258,14 @@ export default function FairShareQosCard({
       {!bProvisioned && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
           <strong>Prerequisite:</strong> Onboard <strong>Tenant B (liveops-tenant-b)</strong> first on{' '}
-          <strong>Live Tenant Onboarding</strong> to enable multi-tenant Fair-Share QoS priority controls and the live contention drill.
+          <button
+            type="button"
+            onClick={() => onNavigate?.('tenants')}
+            className="font-semibold text-blue-700 underline decoration-blue-400 underline-offset-2 hover:text-blue-900 cursor-pointer"
+          >
+            Live Tenant Onboarding
+          </button>{' '}
+          to enable multi-tenant Fair-Share QoS priority controls and the live contention drill.
         </div>
       )}
 
@@ -526,7 +535,14 @@ export default function FairShareQosCard({
             <strong>{Number(lastRes.tenant_a.ops).toLocaleString()}</strong> objects) and{' '}
             <span className={`font-mono font-semibold ${resThemeB.text}`}>liveops-qos-b</span> (
             <strong>{Number(lastRes.tenant_b.ops).toLocaleString()}</strong> objects) — open{' '}
-            <strong>Infinia Explorer</strong> to visually verify the Fair-Share object split live.
+            <button
+              type="button"
+              onClick={() => onNavigate?.('explorer')}
+              className="font-semibold text-blue-600 underline decoration-blue-400 underline-offset-2 hover:text-blue-800 cursor-pointer"
+            >
+              Infinia Explorer
+            </button>{' '}
+            to visually verify the Fair-Share object split live.
           </div>
         </div>
       )}

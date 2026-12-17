@@ -211,7 +211,7 @@ export default function App() {
             {tab === 'bulk' && <BulkProvisionPage />}
             {tab === 'teardown' && <TeardownPage />}
             {tab === 'admin' && <AdminOpsPage />}
-            {tab === 'workloads' && <WorkloadsPage />}
+            {tab === 'workloads' && <WorkloadsPage onNavigate={(t) => setTab(t as TabId)} />}
             {tab === 'chat' && <LiveChatPage onNavigate={(t) => setTab(t)} />}
             {tab === 'explorer' && <InfiniaExplorerPage />}
             {tab === 'tags' && <UnlimitedTagsPage />}
