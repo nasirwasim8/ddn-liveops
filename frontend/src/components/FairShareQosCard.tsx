@@ -19,18 +19,7 @@ const PRIO_OPTIONS: { id: 'high' | 'med' | 'low'; label: string; weight: string 
   { id: 'low', label: 'Low', weight: '1×' },
 ];
 
-const PRIO_RANK: Record<'high' | 'med' | 'low', number> = { high: 3, med: 2, low: 1 };
-
-const THEME_HIGH = {
-  card: 'border-teal-200/80 bg-teal-50/35',
-  border: 'border-teal-200/80',
-  text: 'text-teal-700',
-  icon: 'text-teal-600',
-  btn: 'bg-teal-600 text-white shadow-2xs',
-  bar: 'bg-teal-600',
-};
-
-const THEME_LOW = {
+const THEME_A = {
   card: 'border-blue-200/80 bg-blue-50/30',
   border: 'border-blue-200/80',
   text: 'text-blue-700',
@@ -39,21 +28,20 @@ const THEME_LOW = {
   bar: 'bg-blue-600',
 };
 
+const THEME_B = {
+  card: 'border-sky-200/90 bg-sky-50/40',
+  border: 'border-sky-200/90',
+  text: 'text-sky-700',
+  icon: 'text-sky-600',
+  btn: 'bg-sky-500 text-white shadow-2xs',
+  bar: 'bg-sky-400',
+};
+
 function normPrio(p?: string): 'high' | 'med' | 'low' {
   const low = (p || '').toLowerCase();
   if (low === 'high') return 'high';
   if (low === 'low') return 'low';
   return 'med';
-}
-
-function getPairThemes(pA?: string, pB?: string) {
-  const rA = PRIO_RANK[normPrio(pA)];
-  const rB = PRIO_RANK[normPrio(pB)];
-  const aIsHigher = rA >= rB;
-  return {
-    themeA: aIsHigher ? THEME_HIGH : THEME_LOW,
-    themeB: aIsHigher ? THEME_LOW : THEME_HIGH,
-  };
 }
 
 export interface QosPrioritySnapshot {
@@ -193,11 +181,10 @@ export default function FairShareQosCard({
   const liveShareA = Math.round(((prog.tenant_a_ops || 0) / liveTotal) * 100);
   const liveShareB = 100 - liveShareA;
 
-  const { themeA, themeB } = getPairThemes(prioA, prioB);
-  const { themeA: resThemeA, themeB: resThemeB } = getPairThemes(
-    lastRes?.tenant_a?.priority,
-    lastRes?.tenant_b?.priority
-  );
+  const themeA = THEME_A;
+  const themeB = THEME_B;
+  const resThemeA = THEME_A;
+  const resThemeB = THEME_B;
 
   return (
     <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
@@ -462,16 +449,16 @@ export default function FairShareQosCard({
 
       {/* Completed Contention Results Card */}
       {!isRunning && lastRes && (
-        <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-teal-50/40 via-white to-blue-50/40 p-4 space-y-3">
+        <div className="rounded-xl border border-blue-200/80 bg-gradient-to-br from-blue-50/40 via-white to-sky-50/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
                 Fair-Share QoS Contention Verified ({lastRes.duration_sec}s · 12 threads/tenant)
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-teal-600 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
+              <span className="rounded-full bg-blue-600 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
                 {lastRes.fair_share_ratio}× Fair-Share Advantage (
                 {lastRes.leader === 'tenant_a' ? lastRes.tenant_a.name : lastRes.tenant_b.name})
               </span>

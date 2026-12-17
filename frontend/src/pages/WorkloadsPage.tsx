@@ -354,29 +354,32 @@ export default function WorkloadsPage() {
               ? qosPriorities.tenantA
               : qosPriorities.tenantB
             : null;
-          const aHigher = qosPriorities
-            ? QOS_WEIGHT[qosPriorities.tenantA].rank >= QOS_WEIGHT[qosPriorities.tenantB].rank
-            : true;
-          const isHigherPrio = slot === 'tenant_a' ? aHigher : !aHigher;
+          const isTenantA = slot === 'tenant_a';
 
           return (
             <div key={slot} className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Cpu className={`h-5 w-5 ${isHigherPrio ? 'text-teal-600' : 'text-blue-600'}`} />
+                  <Cpu className={`h-5 w-5 ${isTenantA ? 'text-blue-600' : 'text-sky-600'}`} />
                   <h2 className="text-base font-semibold text-slate-900">
-                    {slot === 'tenant_a' ? 'Job A — Tenant A' : 'Job B — Tenant B'}
+                    {isTenantA ? 'Job A — Tenant A' : 'Job B — Tenant B'}
                   </h2>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
-                    {worker?.tenant_name || (slot === 'tenant_a' ? 'red' : 'liveops-tenant-b')}
+                  <span
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                      isTenantA
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : 'border-sky-200 bg-sky-50 text-sky-700'
+                    }`}
+                  >
+                    {worker?.tenant_name || (isTenantA ? 'red' : 'liveops-tenant-b')}
                   </span>
                   {showQosPill && slotPrio && (
                     <span
                       title="Live Infinia 2.5.1 Fair-Share QoS priority applied cluster-wide to this tenant (adjustable in the Fair-Share QoS panel below)."
-                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-semibold transition-colors ${
-                        isHigherPrio
-                          ? 'border-teal-200 bg-teal-50 text-teal-700'
-                          : 'border-blue-200 bg-blue-50 text-blue-700'
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                        isTenantA
+                          ? 'border-blue-200 bg-blue-50 text-blue-700'
+                          : 'border-sky-200 bg-sky-50 text-sky-700'
                       }`}
                     >
                       <Gauge className="h-3 w-3" />
