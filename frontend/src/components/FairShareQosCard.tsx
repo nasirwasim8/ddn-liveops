@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Database,
   Gauge,
   Info,
@@ -62,6 +64,7 @@ export default function FairShareQosCard({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [showInfo, setShowInfo] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const loadStatus = async (includeBuckets = true) => {
     try {
@@ -189,9 +192,20 @@ export default function FairShareQosCard({
   const resThemeB = THEME_B;
 
   return (
-    <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+      {/* Collapsible Header */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setExpanded((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            setExpanded((v) => !v);
+          }
+        }}
+        className="flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none"
+      >
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-600 border border-blue-200/70">
             <Gauge className="h-5 w-5" />
@@ -204,35 +218,76 @@ export default function FairShareQosCard({
               <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-blue-700">
                 c2s_credit_high: {credits.c2s_credit_high || '—'} · low: {credits.c2s_credit_low || '—'}
               </span>
-              <button
-                type="button"
-                onClick={() => setShowInfo((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-blue-600 transition"
-              >
-                <Info className="h-3.5 w-3.5" />
-                <span>How Fair-Share QoS Works</span>
-              </button>
+              {!expanded && isRunning && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-600">
+                  <span className="h-1.5 w-1.5 rounded-full bg-rose-600 animate-pulse" />
+                  LIVE · {prog.pct}%
+                </span>
+              )}
+              {!expanded && !isRunning && lastRes && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                  {lastRes.fair_share_ratio}× Verified
+                </span>
+              )}
+              {expanded && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowInfo((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400 hover:text-blue-600 transition"
+                >
+                  <Info className="h-3.5 w-3.5" />
+                  <span>How Fair-Share QoS Works</span>
+                </button>
+              )}
             </div>
             <p className="text-xs text-slate-500">
-              Tenant I/O priorities set here apply <strong className="font-semibold text-slate-700">cluster-wide</strong>{' '}
-              (protecting Job A inference from Job B&apos;s Noisy Neighbor burst). Run the equal-pressure S3 contention
-              drill below on dedicated buckets (<span className={`font-mono ${themeA.text}`}>liveops-qos-a</span> vs{' '}
-              <span className={`font-mono ${themeB.text}`}>liveops-qos-b</span>) to quantitatively prove proportional{' '}
-              <span className="font-mono">3:2:1</span> scheduling without GPU bottlenecks.
+              {expanded ? (
+                <>
+                  Tenant I/O priorities set here apply <strong className="font-semibold text-slate-700">cluster-wide</strong>{' '}
+                  (protecting Job A inference from Job B&apos;s Noisy Neighbor burst). Run the equal-pressure S3 contention
+                  drill below on dedicated buckets (<span className={`font-mono ${themeA.text}`}>liveops-qos-a</span> vs{' '}
+                  <span className={`font-mono ${themeB.text}`}>liveops-qos-b</span>) to quantitatively prove proportional{' '}
+                  <span className="font-mono">3:2:1</span> scheduling without GPU bottlenecks.
+                </>
+              ) : (
+                <>
+                  Expand to adjust live tenant I/O priorities (<span className={`font-mono font-semibold ${themeA.text}`}>{qos?.tenant_a?.name || 'red'}: {prioA.toUpperCase()}</span>
+                  {bProvisioned ? (
+                    <> · <span className={`font-mono font-semibold ${themeB.text}`}>{qos?.tenant_b?.name || 'liveops-tenant-b'}: {prioB.toUpperCase()}</span></>
+                  ) : null}) and run the equal-pressure Fair-Share S3 contention proof.
+                </>
+              )}
             </p>
           </div>
         </div>
 
-        <button
-          type="button"
-          disabled={isRunning || busy !== null}
-          onClick={() => loadStatus(true)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
-          Refresh
-        </button>
+        <div className="flex items-center gap-2">
+          {expanded && (
+            <button
+              type="button"
+              disabled={isRunning || busy !== null}
+              onClick={(e) => {
+                e.stopPropagation();
+                loadStatus(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 transition"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${busy === 'refresh' ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 transition">
+            {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            {expanded ? 'Collapse' : 'Expand'}
+          </span>
+        </div>
       </div>
+
+      {expanded && (
+        <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
 
       {showInfo && (
         <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-xs leading-relaxed text-slate-700 space-y-1">
@@ -544,6 +599,8 @@ export default function FairShareQosCard({
             </button>{' '}
             to visually verify the Fair-Share object split live.
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>
