@@ -561,12 +561,12 @@ export default function RuntimeDashboard() {
 
       {/* Compact Tenant A vs Tenant B Live Isolation Strip (only visible while Tenant B is running) */}
       {tenantBWorker?.running && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-purple-200 bg-purple-50/70 px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="rounded-full bg-purple-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+            <span className="rounded-full bg-sky-500 px-2.5 py-0.5 text-[11px] font-bold text-white">
               {tenantBWorker.workload_mode === 'noisy_neighbor' ? 'NOISY NEIGHBOR ACTIVE' : 'CONCURRENT TENANT B'}
             </span>
-            <span className="font-medium text-purple-900">
+            <span className="font-medium text-sky-900">
               Tenant B (<span className="font-mono">{tenantBWorker.bucket}</span>):{' '}
               <strong className="font-mono">
                 {tenantBWorker.last_sample?.ops_per_sec ?? 0} ops/s · p99{' '}
@@ -801,8 +801,8 @@ export default function RuntimeDashboard() {
                 </p>
               </div>
               <div className="rounded-lg border border-slate-200/80 bg-white p-2.5">
-                <div className="flex items-center gap-1.5 font-semibold text-purple-700">
-                  <span className="h-2.5 w-2.5 rounded-full bg-purple-600 shrink-0" />
+                <div className="flex items-center gap-1.5 font-semibold text-sky-700">
+                  <span className="h-2.5 w-2.5 rounded-full bg-sky-500 shrink-0" />
                   Tenant B S3 p99 (Concurrent Tenant)
                 </div>
                 <p className="mt-1 leading-relaxed text-slate-600">
@@ -852,7 +852,7 @@ export default function RuntimeDashboard() {
                 <Legend />
                 <Line type="linear" dataKey="tenantA_p50" name="Tenant A S3 p50" stroke="#2563eb" dot={false} strokeWidth={2} isAnimationActive={false} connectNulls={false} />
                 <Line type="linear" dataKey="tenantA_p99" name="Tenant A S3 p99" stroke="#d97706" dot={false} strokeWidth={2} isAnimationActive={false} connectNulls={false} />
-                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#7c3aed" dot={false} strokeWidth={2.5} isAnimationActive={false} connectNulls={false} />
+                <Line type="linear" dataKey="tenantB_p99" name="Tenant B S3 p99" stroke="#0ea5e9" dot={false} strokeWidth={2.5} isAnimationActive={false} connectNulls={false} />
                 <Line type="linear" dataKey="ttft_ms" name="Tenant A TTFT" stroke="#059669" dot={false} strokeWidth={1.75} isAnimationActive={false} connectNulls={false} />
                 {visibleMarkers.slice(-14).map((ev) => {
                   const markerLabel =

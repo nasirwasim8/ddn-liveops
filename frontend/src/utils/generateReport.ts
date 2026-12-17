@@ -128,7 +128,7 @@ function buildTimelineSvg(points: any[], events: any[]): string {
       ${yTicks.join('')}
       ${evLines.join('')}
       ${pTtft ? `<path d="${pTtft}" fill="none" stroke="#059669" stroke-width="2" stroke-linejoin="round" />` : ''}
-      ${pB99 ? `<path d="${pB99}" fill="none" stroke="#7C3AED" stroke-width="2.2" stroke-linejoin="round" />` : ''}
+      ${pB99 ? `<path d="${pB99}" fill="none" stroke="#0EA5E9" stroke-width="2.2" stroke-linejoin="round" />` : ''}
       ${pA99 ? `<path d="${pA99}" fill="none" stroke="#D97706" stroke-width="1.8" stroke-linejoin="round" />` : ''}
       ${pA50 ? `<path d="${pA50}" fill="none" stroke="#2563EB" stroke-width="2" stroke-linejoin="round" />` : ''}
       <text x="${padL}" y="${H - 8}" text-anchor="start" font-size="10" fill="#6B7280">${esc(fmtTime(minTs))}</text>
@@ -138,7 +138,7 @@ function buildTimelineSvg(points: any[], events: any[]): string {
     <div class="legend">
       <span><i style="background:#2563EB"></i>Tenant A S3 p50</span>
       <span><i style="background:#D97706"></i>Tenant A S3 p99</span>
-      <span><i style="background:#7C3AED"></i>Tenant B S3 p99</span>
+      <span><i style="background:#0EA5E9"></i>Tenant B S3 p99</span>
       <span><i style="background:#059669"></i>Tenant A TTFT</span>
       <span><i style="background:#E11D48"></i>Live Ops Event Markers</span>
     </div>
@@ -205,7 +205,7 @@ export function openValidationReport(data: any): void {
     if (String(mode).startsWith('noisy_neighbor')) {
       return {
         badge: 'Noisy Neighbor Burst (Heavy S3 I/O)',
-        badgeColor: '#7C3AED',
+        badgeColor: '#0284C7',
         badgeBg: '#F5F3FF',
         summary: `1 aggressive concurrent worker executes 12 mixed heavy S3 data-plane operations every ~3s — 2 MB PUT, 2 MB GET, ListObjectsV2, HeadObject, and rolling DeleteObject churn against ${bucket}.`,
         detail: `Simultaneously stresses Infinia's data plane and metadata engine under ${tenantLabel} while Tenant A serves live LLM inference, proving strict multi-tenant isolation and zero errors.`,
@@ -643,7 +643,7 @@ export function openValidationReport(data: any): void {
         </div>
         <div class="chart-box" style="padding:16px 18px;">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-            <div style="font-size:14px;font-weight:700;color:#0F172A;">Job B &mdash; Tenant B <span class="mono" style="font-size:11px;color:#4F46E5">(${esc(env.tenant_b?.name || 'liveops-tenant-b')})</span></div>
+            <div style="font-size:14px;font-weight:700;color:#0F172A;">Job B &mdash; Tenant B <span class="mono" style="font-size:11px;color:#0284C7">(${esc(env.tenant_b?.name || 'liveops-tenant-b')})</span></div>
             <span style="font-size:10px;font-weight:700;padding:3px 9px;border-radius:999px;background:${hasBActivity ? jobBDesc.badgeBg : '#F1F5F9'};color:${hasBActivity ? jobBDesc.badgeColor : '#64748B'};white-space:nowrap;">${hasBActivity ? esc(jobBDesc.badge) : 'Not Executed in Window'}</span>
           </div>
           <div style="font-size:12px;color:#334155;line-height:1.55;">${esc(jobBDesc.summary)}</div>
@@ -865,7 +865,7 @@ export function openValidationReport(data: any): void {
         <div style="font-size:11.5px;color:#64748B;margin-bottom:10px;">
           Shared S3 Endpoint: <span class="mono" style="color:#0F172A;font-weight:600">${esc(isoAudit.endpoint)}</span> &middot;
           Logical VHosts: <span class="mono" style="color:#2563EB">${esc(isoAudit.vhost_a)}</span> &harr;
-          <span class="mono" style="color:#4F46E5">${esc(isoAudit.vhost_b)}</span>
+          <span class="mono" style="color:#0284C7">${esc(isoAudit.vhost_b)}</span>
         </div>
         <table>
           <thead>
