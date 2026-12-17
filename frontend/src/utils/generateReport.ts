@@ -806,7 +806,17 @@ export function openValidationReport(data: any): void {
 
     ${
       data.qos_result
-        ? `
+        ? (() => {
+            const rank = (p?: string) => {
+              const s = String(p || '').toLowerCase();
+              return s === 'high' ? 3 : s === 'low' ? 1 : 2;
+            };
+            const aHigher = rank(data.qos_result.tenant_a?.priority) >= rank(data.qos_result.tenant_b?.priority);
+            const colA = aHigher ? '#0D9488' : '#2563EB';
+            const colADark = aHigher ? '#0F766E' : '#1D4ED8';
+            const colB = aHigher ? '#2563EB' : '#0D9488';
+            const colBDark = aHigher ? '#1D4ED8' : '#0F766E';
+            return `
     <!-- Fair-Share Quality of Service (QoS) Contention Validation -->
     <div class="section">
       <div class="section-title">Fair-Share Quality of Service (QoS) Contention Validation</div>
@@ -816,13 +826,13 @@ export function openValidationReport(data: any): void {
             Credit Tunables: <span class="mono" style="color:#0F172A;font-weight:700">c2s_credit_high=${esc(data.qos_result.credits?.c2s_credit_high ?? 32)} / low=${esc(data.qos_result.credits?.c2s_credit_low ?? 32)}</span> &middot;
             ${esc(data.qos_result.duration_sec)}s simultaneous ${esc(data.qos_result.threads_per_tenant)}-thread 512 KB S3 PUT storm
           </div>
-          <span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;background:#DBEAFE;color:#1E40AF;">
+          <span style="font-size:11px;font-weight:700;padding:3px 10px;border-radius:999px;background:#CCFBF1;color:#0F766E;">
             ${esc(data.qos_result.fair_share_ratio)}× Fair-Share Advantage &middot; ${data.qos_result.zero_starvation ? 'Zero Starvation (0 Errors)' : 'Completed'}
           </span>
         </div>
         <div style="display:flex;height:12px;border-radius:999px;overflow:hidden;background:#E2E8F0;margin-bottom:12px;">
-          <div style="width:${Number(data.qos_result.tenant_a?.share_pct || 50)}%;background:#2563EB;"></div>
-          <div style="width:${Number(data.qos_result.tenant_b?.share_pct || 50)}%;background:#0D9488;"></div>
+          <div style="width:${Number(data.qos_result.tenant_a?.share_pct || 50)}%;background:${colA};"></div>
+          <div style="width:${Number(data.qos_result.tenant_b?.share_pct || 50)}%;background:${colB};"></div>
         </div>
         <table>
           <thead>
@@ -830,21 +840,21 @@ export function openValidationReport(data: any): void {
           </thead>
           <tbody>
             <tr>
-              <td class="mono" style="font-weight:700;color:#1D4ED8">${esc(data.qos_result.tenant_a?.name)}</td>
+              <td class="mono" style="font-weight:700;color:${colADark}">${esc(data.qos_result.tenant_a?.name)}</td>
               <td class="mono">${esc(data.qos_result.tenant_a?.bucket)}</td>
               <td class="mono" style="font-weight:700;text-transform:uppercase">${esc(data.qos_result.tenant_a?.priority)}</td>
               <td class="mono" style="font-weight:700">${Number(data.qos_result.tenant_a?.ops || 0).toLocaleString()}</td>
-              <td class="mono" style="font-weight:700;color:#2563EB">${esc(data.qos_result.tenant_a?.share_pct)}%</td>
+              <td class="mono" style="font-weight:700;color:${colA}">${esc(data.qos_result.tenant_a?.share_pct)}%</td>
               <td class="mono">${esc(data.qos_result.tenant_a?.ops_per_sec)}</td>
               <td class="mono">${esc(data.qos_result.tenant_a?.p50_ms)} ms</td>
               <td class="mono" style="color:#059669;font-weight:700">${esc(data.qos_result.tenant_a?.errors)}</td>
             </tr>
             <tr>
-              <td class="mono" style="font-weight:700;color:#0F766E">${esc(data.qos_result.tenant_b?.name)}</td>
+              <td class="mono" style="font-weight:700;color:${colBDark}">${esc(data.qos_result.tenant_b?.name)}</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.bucket)}</td>
               <td class="mono" style="font-weight:700;text-transform:uppercase">${esc(data.qos_result.tenant_b?.priority)}</td>
               <td class="mono" style="font-weight:700">${Number(data.qos_result.tenant_b?.ops || 0).toLocaleString()}</td>
-              <td class="mono" style="font-weight:700;color:#0D9488">${esc(data.qos_result.tenant_b?.share_pct)}%</td>
+              <td class="mono" style="font-weight:700;color:${colB}">${esc(data.qos_result.tenant_b?.share_pct)}%</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.ops_per_sec)}</td>
               <td class="mono">${esc(data.qos_result.tenant_b?.p50_ms)} ms</td>
               <td class="mono" style="color:#059669;font-weight:700">${esc(data.qos_result.tenant_b?.errors)}</td>
@@ -852,7 +862,8 @@ export function openValidationReport(data: any): void {
           </tbody>
         </table>
       </div>
-    </div>`
+    </div>`;
+          })()
         : ''
     }
 

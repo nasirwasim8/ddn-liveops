@@ -19,11 +19,41 @@ const PRIO_OPTIONS: { id: 'high' | 'med' | 'low'; label: string; weight: string 
   { id: 'low', label: 'Low', weight: '1×' },
 ];
 
+const PRIO_RANK: Record<'high' | 'med' | 'low', number> = { high: 3, med: 2, low: 1 };
+
+const THEME_HIGH = {
+  card: 'border-teal-200/80 bg-teal-50/35',
+  border: 'border-teal-200/80',
+  text: 'text-teal-700',
+  icon: 'text-teal-600',
+  btn: 'bg-teal-600 text-white shadow-2xs',
+  bar: 'bg-teal-600',
+};
+
+const THEME_LOW = {
+  card: 'border-blue-200/80 bg-blue-50/30',
+  border: 'border-blue-200/80',
+  text: 'text-blue-700',
+  icon: 'text-blue-600',
+  btn: 'bg-blue-600 text-white shadow-2xs',
+  bar: 'bg-blue-600',
+};
+
 function normPrio(p?: string): 'high' | 'med' | 'low' {
   const low = (p || '').toLowerCase();
   if (low === 'high') return 'high';
   if (low === 'low') return 'low';
   return 'med';
+}
+
+function getPairThemes(pA?: string, pB?: string) {
+  const rA = PRIO_RANK[normPrio(pA)];
+  const rB = PRIO_RANK[normPrio(pB)];
+  const aIsHigher = rA >= rB;
+  return {
+    themeA: aIsHigher ? THEME_HIGH : THEME_LOW,
+    themeB: aIsHigher ? THEME_LOW : THEME_HIGH,
+  };
 }
 
 export default function FairShareQosCard() {
@@ -148,6 +178,12 @@ export default function FairShareQosCard() {
   const liveShareA = Math.round(((prog.tenant_a_ops || 0) / liveTotal) * 100);
   const liveShareB = 100 - liveShareA;
 
+  const { themeA, themeB } = getPairThemes(prioA, prioB);
+  const { themeA: resThemeA, themeB: resThemeB } = getPairThemes(
+    lastRes?.tenant_a?.priority,
+    lastRes?.tenant_b?.priority
+  );
+
   return (
     <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-2xs space-y-4">
       {/* Header */}
@@ -176,8 +212,9 @@ export default function FairShareQosCard() {
             <p className="text-xs text-slate-500">
               Assign live tenant I/O priorities (<span className="font-mono">high 3×</span> /{' '}
               <span className="font-mono">med 2×</span> / <span className="font-mono">low 1×</span>) and run identical
-              parallel S3 contention on dedicated buckets (<span className="font-mono text-blue-700">liveops-qos-a</span>{' '}
-              vs <span className="font-mono text-teal-700">liveops-qos-b</span>).
+              parallel S3 contention on dedicated buckets (
+              <span className={`font-mono ${themeA.text}`}>liveops-qos-a</span> vs{' '}
+              <span className={`font-mono ${themeB.text}`}>liveops-qos-b</span>).
             </p>
           </div>
         </div>
@@ -224,13 +261,13 @@ export default function FairShareQosCard() {
       {/* Live Tenant Priority Selector Row */}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-[1fr_auto_1fr] items-center">
         {/* Tenant A Priority */}
-        <div className="rounded-xl border border-blue-200/80 bg-blue-50/30 p-3 space-y-2">
+        <div className={`rounded-xl border ${themeA.card} p-3 space-y-2 transition-colors`}>
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-900">
-              Tenant A <span className="font-mono text-blue-700">({qos?.tenant_a?.name || 'red'})</span>
+              Tenant A <span className={`font-mono ${themeA.text}`}>({qos?.tenant_a?.name || 'red'})</span>
             </div>
             <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-500">
-              <Database className="h-3 w-3 text-blue-600" />
+              <Database className={`h-3 w-3 ${themeA.icon}`} />
               liveops-qos-a · {bucketA?.count ?? 0} obj
             </span>
           </div>
@@ -245,7 +282,7 @@ export default function FairShareQosCard() {
                   onClick={() => setPriority('tenant_a', opt.id)}
                   className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-blue-600 text-white shadow-2xs'
+                      ? themeA.btn
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   } disabled:opacity-50`}
                 >
@@ -271,13 +308,13 @@ export default function FairShareQosCard() {
         </div>
 
         {/* Tenant B Priority */}
-        <div className="rounded-xl border border-teal-200/80 bg-teal-50/30 p-3 space-y-2">
+        <div className={`rounded-xl border ${themeB.card} p-3 space-y-2 transition-colors`}>
           <div className="flex items-center justify-between gap-2">
             <div className="text-xs font-semibold text-slate-900">
-              Tenant B <span className="font-mono text-teal-700">({qos?.tenant_b?.name || 'liveops-tenant-b'})</span>
+              Tenant B <span className={`font-mono ${themeB.text}`}>({qos?.tenant_b?.name || 'liveops-tenant-b'})</span>
             </div>
             <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-slate-500">
-              <Database className="h-3 w-3 text-teal-600" />
+              <Database className={`h-3 w-3 ${themeB.icon}`} />
               liveops-qos-b · {bucketB?.count ?? 0} obj
             </span>
           </div>
@@ -292,7 +329,7 @@ export default function FairShareQosCard() {
                   onClick={() => setPriority('tenant_b', opt.id)}
                   className={`flex-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition ${
                     active
-                      ? 'bg-teal-600 text-white shadow-2xs'
+                      ? themeB.btn
                       : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                   } disabled:opacity-40`}
                 >
@@ -393,16 +430,16 @@ export default function FairShareQosCard() {
           {/* Live Share Split Bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-[11px] font-semibold">
-              <span className="text-blue-700">
+              <span className={themeA.text}>
                 Tenant A ({prioA.toUpperCase()}): {(prog.tenant_a_ops || 0).toLocaleString()} ops ({liveShareA}%)
               </span>
-              <span className="text-teal-700">
+              <span className={themeB.text}>
                 Tenant B ({prioB.toUpperCase()}): {(prog.tenant_b_ops || 0).toLocaleString()} ops ({liveShareB}%)
               </span>
             </div>
             <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-              <div className="bg-blue-600 transition-all duration-500" style={{ width: `${liveShareA}%` }} />
-              <div className="bg-teal-500 transition-all duration-500" style={{ width: `${liveShareB}%` }} />
+              <div className={`${themeA.bar} transition-all duration-500`} style={{ width: `${liveShareA}%` }} />
+              <div className={`${themeB.bar} transition-all duration-500`} style={{ width: `${liveShareB}%` }} />
             </div>
           </div>
         </div>
@@ -410,7 +447,7 @@ export default function FairShareQosCard() {
 
       {/* Completed Contention Results Card */}
       {!isRunning && lastRes && (
-        <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-blue-50/40 via-white to-emerald-50/50 p-4 space-y-3">
+        <div className="rounded-xl border border-emerald-200/90 bg-gradient-to-br from-teal-50/40 via-white to-blue-50/40 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <CheckCircle2 className="h-4 w-4 text-emerald-600" />
@@ -419,7 +456,7 @@ export default function FairShareQosCard() {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-blue-600 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
+              <span className="rounded-full bg-teal-600 px-2.5 py-0.5 font-mono text-xs font-bold text-white">
                 {lastRes.fair_share_ratio}× Fair-Share Advantage (
                 {lastRes.leader === 'tenant_a' ? lastRes.tenant_a.name : lastRes.tenant_b.name})
               </span>
@@ -434,24 +471,24 @@ export default function FairShareQosCard() {
           {/* Visual Proportional Share Split Bar */}
           <div className="space-y-1">
             <div className="flex justify-between text-[11px] font-semibold">
-              <span className="text-blue-700">
+              <span className={resThemeA.text}>
                 {lastRes.tenant_a.name} [{String(lastRes.tenant_a.priority).toUpperCase()}] · {lastRes.tenant_a.share_pct}% share
               </span>
-              <span className="text-teal-700">
+              <span className={resThemeB.text}>
                 {lastRes.tenant_b.name} [{String(lastRes.tenant_b.priority).toUpperCase()}] · {lastRes.tenant_b.share_pct}% share
               </span>
             </div>
             <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-slate-200">
-              <div className="bg-blue-600" style={{ width: `${lastRes.tenant_a.share_pct}%` }} />
-              <div className="bg-teal-500" style={{ width: `${lastRes.tenant_b.share_pct}%` }} />
+              <div className={resThemeA.bar} style={{ width: `${lastRes.tenant_a.share_pct}%` }} />
+              <div className={resThemeB.bar} style={{ width: `${lastRes.tenant_b.share_pct}%` }} />
             </div>
           </div>
 
           {/* Side-by-side Metrics */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
-              { key: 'a', d: lastRes.tenant_a, color: 'text-blue-700', border: 'border-blue-200/80' },
-              { key: 'b', d: lastRes.tenant_b, color: 'text-teal-700', border: 'border-teal-200/80' },
+              { key: 'a', d: lastRes.tenant_a, color: resThemeA.text, border: resThemeA.border },
+              { key: 'b', d: lastRes.tenant_b, color: resThemeB.text, border: resThemeB.border },
             ].map(({ key, d, color, border }) => (
               <div key={key} className={`rounded-lg border ${border} bg-white p-3 space-y-1.5`}>
                 <div className="flex items-center justify-between">
@@ -483,9 +520,9 @@ export default function FairShareQosCard() {
           </div>
 
           <div className="text-[11px] text-slate-600">
-            Objects are preserved in <span className="font-mono font-semibold text-blue-700">liveops-qos-a</span> (
+            Objects are preserved in <span className={`font-mono font-semibold ${resThemeA.text}`}>liveops-qos-a</span> (
             <strong>{Number(lastRes.tenant_a.ops).toLocaleString()}</strong> objects) and{' '}
-            <span className="font-mono font-semibold text-teal-700">liveops-qos-b</span> (
+            <span className={`font-mono font-semibold ${resThemeB.text}`}>liveops-qos-b</span> (
             <strong>{Number(lastRes.tenant_b.ops).toLocaleString()}</strong> objects) — open{' '}
             <strong>Infinia Explorer</strong> to visually verify the Fair-Share object split live.
           </div>
