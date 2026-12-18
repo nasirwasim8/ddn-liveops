@@ -225,8 +225,11 @@ export const api = {
     req<any>(`/qos/status?include_buckets=${includeBuckets ? 'true' : 'false'}`),
   setQosPriority: (tenant_key: 'tenant_a' | 'tenant_b', priority: 'high' | 'med' | 'low') =>
     req<any>('/qos/priority', { method: 'POST', body: JSON.stringify({ tenant_key, priority }) }),
-  startQosDrill: (duration_sec = 30, threads_per_tenant = 12) =>
-    req<any>('/qos/drill/start', { method: 'POST', body: JSON.stringify({ duration_sec, threads_per_tenant }) }),
+  startQosDrill: (duration_sec = 30, threads_per_tenant = 12, mode: 'contention' | 'solo_b' = 'contention') =>
+    req<any>('/qos/drill/start', {
+      method: 'POST',
+      body: JSON.stringify({ duration_sec, threads_per_tenant, mode }),
+    }),
   stopQosDrill: () => req<any>('/qos/drill/stop', { method: 'POST' }),
   cleanupQosBuckets: () => req<any>('/qos/cleanup', { method: 'DELETE' }),
 

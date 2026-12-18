@@ -134,11 +134,11 @@ export default function FairShareQosCard({
     }
   };
 
-  const startDrill = async () => {
-    setBusy('start');
+  const startDrill = async (mode: 'contention' | 'solo_b' = 'contention') => {
+    setBusy(mode === 'solo_b' ? 'start-solo' : 'start');
     setError('');
     try {
-      await api.startQosDrill(duration, 12);
+      await api.startQosDrill(duration, 12, mode);
       await loadStatus(false);
     } catch (e: any) {
       setError(e.message || 'Failed to start Fair-Share QoS drill.');
@@ -174,9 +174,11 @@ export default function FairShareQosCard({
 
   const bProvisioned = Boolean(qos?.tenant_b?.provisioned);
   const isRunning = Boolean(qos?.running);
+  const runningMode: 'contention' | 'solo_b' = qos?.running_mode === 'solo_b' ? 'solo_b' : 'contention';
   const prioA = normPrio(qos?.tenant_a?.priority);
   const prioB = normPrio(qos?.tenant_b?.priority);
   const credits = qos?.credits || {};
+  const soloBaseline = qos?.solo_baseline;
   const lastRes = qos?.last_result;
   const prog = qos?.progress || {};
   const bucketA = qos?.buckets?.tenant_a;
@@ -430,15 +432,27 @@ export default function FairShareQosCard({
 
         <div className="flex flex-wrap items-center gap-2">
           {!isRunning ? (
-            <button
-              type="button"
-              disabled={!bProvisioned || busy !== null}
-              onClick={startDrill}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {busy === 'start' ? 'Starting...' : `Run ${duration}s Fair-Share QoS Drill`}
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={!bProvisioned || busy !== null}
+                onClick={() => startDrill('solo_b')}
+                title="Phase 1 (Optional): Run Tenant B alone to prove work-conserving full throughput when the cluster has spare capacity"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-sky-300 bg-sky-50 px-3.5 py-2 text-xs font-semibold text-sky-700 hover:bg-sky-100 disabled:opacity-40 transition"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {busy === 'start-solo' ? 'Starting...' : `Solo Baseline (Tenant B Alone · ${duration}s)`}
+              </button>
+              <button
+                type="button"
+                disabled={!bProvisioned || busy !== null}
+                onClick={() => startDrill('contention')}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-blue-700 disabled:opacity-40 transition"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {busy === 'start' ? 'Starting...' : `Run ${duration}s Fair-Share QoS Drill`}
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -453,7 +467,7 @@ export default function FairShareQosCard({
 
           <button
             type="button"
-            disabled={isRunning || busy !== null || ((bucketA?.count || 0) === 0 && (bucketB?.count || 0) === 0 && !lastRes)}
+            disabled={isRunning || busy !== null || ((bucketA?.count || 0) === 0 && (bucketB?.count || 0) === 0 && !lastRes && !soloBaseline)}
             onClick={cleanupBuckets}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 transition"
           >
@@ -463,7 +477,7 @@ export default function FairShareQosCard({
         </div>
       </div>
 
-      {/* Live Running Contention Scoreboard */}
+      {/* Live Running Scoreboard (Solo Baseline OR Full Contention) */}
       {isRunning && (
         <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -473,11 +487,20 @@ export default function FairShareQosCard({
                   <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-500 opacity-75" />
                   <span className="relative inline-flex h-2 w-2 rounded-full bg-rose-600" />
                 </span>
-                Live Contention
+                {runningMode === 'solo_b' ? 'Live Solo Baseline' : 'Live Contention'}
               </span>
               <span className="font-semibold text-slate-800">
-                12 threads/tenant · 512 KB S3 PUT storm on <span className="font-mono">liveops-qos-a</span> &amp;{' '}
-                <span className="font-mono">liveops-qos-b</span>
+                {runningMode === 'solo_b' ? (
+                  <>
+                    12 threads · Tenant B (<span className="font-mono">{prioB.toUpperCase()}</span>) running uncontended on{' '}
+                    <span className="font-mono">liveops-qos-b</span>
+                  </>
+                ) : (
+                  <>
+                    12 threads/tenant · 512 KB S3 PUT storm on <span className="font-mono">liveops-qos-a</span> &amp;{' '}
+                    <span className="font-mono">liveops-qos-b</span>
+                  </>
+                )}
               </span>
             </div>
             <span className="font-mono font-semibold text-blue-700">
@@ -488,26 +511,62 @@ export default function FairShareQosCard({
           {/* Progress Bar */}
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
             <div
-              className="h-full rounded-full bg-blue-600 transition-all duration-500"
+              className={`h-full rounded-full transition-all duration-500 ${
+                runningMode === 'solo_b' ? 'bg-sky-500' : 'bg-blue-600'
+              }`}
               style={{ width: `${prog.pct}%` }}
             />
           </div>
 
-          {/* Live Share Split Bar */}
-          <div className="space-y-1">
-            <div className="flex justify-between text-[11px] font-semibold">
-              <span className={themeA.text}>
-                Tenant A ({prioA.toUpperCase()}): {(prog.tenant_a_ops || 0).toLocaleString()} ops ({liveShareA}%)
-              </span>
+          {runningMode === 'solo_b' ? (
+            <div className="flex items-center justify-between text-[11px] font-semibold">
               <span className={themeB.text}>
-                Tenant B ({prioB.toUpperCase()}): {(prog.tenant_b_ops || 0).toLocaleString()} ops ({liveShareB}%)
+                Tenant B ({prioB.toUpperCase()} · Uncontended): {(prog.tenant_b_ops || 0).toLocaleString()} ops
+              </span>
+              <span className="font-mono text-slate-500">
+                {prog.elapsed_sec > 0 ? `${((prog.tenant_b_ops || 0) / prog.elapsed_sec).toFixed(1)} ops/s` : '—'} · 0 contention
               </span>
             </div>
-            <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
-              <div className={`${themeA.bar} transition-all duration-500`} style={{ width: `${liveShareA}%` }} />
-              <div className={`${themeB.bar} transition-all duration-500`} style={{ width: `${liveShareB}%` }} />
+          ) : (
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span className={themeA.text}>
+                  Tenant A ({prioA.toUpperCase()}): {(prog.tenant_a_ops || 0).toLocaleString()} ops ({liveShareA}%)
+                </span>
+                <span className={themeB.text}>
+                  Tenant B ({prioB.toUpperCase()}): {(prog.tenant_b_ops || 0).toLocaleString()} ops ({liveShareB}%)
+                </span>
+              </div>
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-slate-200">
+                <div className={`${themeA.bar} transition-all duration-500`} style={{ width: `${liveShareA}%` }} />
+                <div className={`${themeB.bar} transition-all duration-500`} style={{ width: `${liveShareB}%` }} />
+              </div>
             </div>
+          )}
+        </div>
+      )}
+
+      {/* Captured Solo Baseline Banner (Work-Conserving Proof — Phase 1) */}
+      {!isRunning && soloBaseline && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/60 px-4 py-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full bg-sky-500 px-2.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-white">
+              Uncontended Baseline
+            </span>
+            <span className="text-slate-700">
+              <strong className="font-mono text-sky-800">
+                {soloBaseline.tenant_name} [{String(soloBaseline.priority).toUpperCase()}]
+              </strong>{' '}
+              alone ({soloBaseline.duration_sec}s):{' '}
+              <strong className="font-mono text-slate-900">{soloBaseline.ops_per_sec} ops/s</strong> ·{' '}
+              <span className="font-mono">{Number(soloBaseline.ops).toLocaleString()} ops</span> · p50{' '}
+              <span className="font-mono">{soloBaseline.p50_ms} ms</span> ·{' '}
+              <span className="font-semibold text-emerald-700">{soloBaseline.errors} errors</span>
+            </span>
           </div>
+          <span className="text-[11px] text-sky-800">
+            Work-conserving: full speed when idle (no artificial cap)
+          </span>
         </div>
       )}
 
@@ -533,6 +592,33 @@ export default function FairShareQosCard({
               )}
             </div>
           </div>
+
+          {/* Automatic Before/After Work-Conserving Delta Strip */}
+          {lastRes.work_conserving_delta && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-white/90 px-3 py-2 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-md bg-slate-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  Before → After Contention
+                </span>
+                <span className="text-slate-700">
+                  <strong className="font-mono text-sky-700">
+                    {lastRes.work_conserving_delta.tenant_name} [{String(lastRes.work_conserving_delta.contended_priority).toUpperCase()}]
+                  </strong>
+                  :{' '}
+                  <strong className="font-mono text-slate-900">
+                    {lastRes.work_conserving_delta.solo_ops_per_sec} → {lastRes.work_conserving_delta.contended_ops_per_sec} ops/s
+                  </strong>{' '}
+                  <span className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 font-mono text-[10.5px] font-bold text-sky-800">
+                    {lastRes.work_conserving_delta.delta_pct > 0 ? '+' : ''}
+                    {lastRes.work_conserving_delta.delta_pct}% under contention
+                  </span>
+                </span>
+              </div>
+              <span className="font-mono text-[10.5px] text-slate-500">
+                p50: {lastRes.work_conserving_delta.solo_p50_ms} → {lastRes.work_conserving_delta.contended_p50_ms} ms
+              </span>
+            </div>
+          )}
 
           {/* Visual Proportional Share Split Bar */}
           <div className="space-y-1">

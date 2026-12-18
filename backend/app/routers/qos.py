@@ -40,12 +40,14 @@ class QosPriorityRequest(BaseModel):
 class QosDrillRequest(BaseModel):
     duration_sec: int = 30  # 15 | 30 | 60
     threads_per_tenant: int = 12
+    mode: str = "contention"  # "contention" | "solo_b"
 
 
 class _QosDrillState:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.running = False
+        self.running_mode: str = "contention"
         self.stop_event = threading.Event()
         self.started_at: float = 0.0
         self.duration_sec: int = 30
@@ -54,6 +56,7 @@ class _QosDrillState:
         self.credits: Dict[str, int] = {"c2s_credit_high": 32, "c2s_credit_low": 32}
         self.live_ops: Dict[str, int] = {"tenant_a": 0, "tenant_b": 0}
         self.live_errors: Dict[str, int] = {"tenant_a": 0, "tenant_b": 0}
+        self.solo_baseline: Optional[Dict[str, Any]] = None
         self.last_result: Optional[Dict[str, Any]] = None
         self.last_error: Optional[str] = None
         self._thread: Optional[threading.Thread] = None
@@ -174,6 +177,7 @@ def get_qos_status(include_buckets: bool = True):
 
     with qos_state.lock:
         is_running = qos_state.running
+        running_mode = qos_state.running_mode
         elapsed = round(max(0.0, time.time() - qos_state.started_at), 1) if is_running else 0.0
         live_a = qos_state.live_ops["tenant_a"]
         live_b = qos_state.live_ops["tenant_b"]
@@ -182,6 +186,7 @@ def get_qos_status(include_buckets: bool = True):
         dur = qos_state.duration_sec
         cached_prios = dict(qos_state.priorities)
         cached_credits = dict(qos_state.credits)
+        solo_base = qos_state.solo_baseline
         last_res = qos_state.last_result
         last_err = qos_state.last_error
 
@@ -223,6 +228,7 @@ def get_qos_status(include_buckets: bool = True):
         "tenant_b": {"name": name_b, "provisioned": b_provisioned, "priority": prio_b, "bucket": QOS_BUCKET_B},
         "credits": credits,
         "running": is_running,
+        "running_mode": running_mode,
         "progress": {
             "elapsed_sec": elapsed,
             "duration_sec": dur,
@@ -234,6 +240,7 @@ def get_qos_status(include_buckets: bool = True):
             "live_ratio": round(live_a / max(1, live_b), 2) if (live_a > 0 and live_b > 0) else 0.0,
         },
         "buckets": buckets_info,
+        "solo_baseline": solo_base,
         "last_result": last_res,
         "last_error": last_err,
     }
@@ -435,6 +442,24 @@ def _run_qos_drill_worker(duration_sec: int, threads_per_tenant: int, prio_a: st
         }
 
         with qos_state.lock:
+            solo_b = qos_state.solo_baseline
+
+        if solo_b and float(solo_b.get("ops_per_sec", 0) or 0) > 0:
+            solo_ops_s = float(solo_b["ops_per_sec"])
+            cont_ops_s = round(ops_b / elapsed, 1)
+            delta_pct = round(((cont_ops_s - solo_ops_s) / solo_ops_s) * 100.0, 1)
+            result["work_conserving_delta"] = {
+                "tenant_name": t_b_name,
+                "solo_priority": solo_b.get("priority", "low"),
+                "contended_priority": prio_b,
+                "solo_ops_per_sec": solo_ops_s,
+                "contended_ops_per_sec": cont_ops_s,
+                "solo_p50_ms": solo_b.get("p50_ms", 0.0),
+                "contended_p50_ms": p50_b,
+                "delta_pct": delta_pct,
+            }
+
+        with qos_state.lock:
             qos_state.last_result = result
             qos_state.last_error = None
             qos_state.running = False
@@ -457,15 +482,131 @@ def _run_qos_drill_worker(duration_sec: int, threads_per_tenant: int, prio_a: st
             qos_state.running = False
 
 
+def _run_qos_solo_b_worker(duration_sec: int, threads: int, prio_b: str, credits: Dict[str, int]) -> None:
+    """Background worker executing Tenant B alone (uncontended) to prove work-conserving full throughput."""
+    try:
+        s3_b = get_s3_client("tenant_b")
+        _ensure_qos_bucket(s3_b, QOS_BUCKET_B)
+        _empty_qos_prefix(s3_b, QOS_BUCKET_B)
+
+        payload = os.urandom(512 * 1024)
+        t_start = time.perf_counter()
+        stop_at = t_start + float(duration_sec)
+        with qos_state.lock:
+            qos_state.started_at = time.time()
+
+        lat_b: List[float] = []
+        win_b: List[float] = []
+        lat_lock = threading.Lock()
+
+        def _blast_b(tid: int) -> None:
+            idx = 0
+            while not qos_state.stop_event.is_set() and time.perf_counter() < stop_at:
+                key = f"qos-test/tenant_b/solo-t{tid:02d}-{idx:05d}.bin"
+                idx += 1
+                op0 = time.perf_counter()
+                try:
+                    s3_b.put_object(Bucket=QOS_BUCKET_B, Key=key, Body=payload)
+                    dt_ms = (time.perf_counter() - op0) * 1000.0
+                    with lat_lock:
+                        lat_b.append(dt_ms)
+                        win_b.append(dt_ms)
+                    with qos_state.lock:
+                        qos_state.live_ops["tenant_b"] += 1
+                except Exception:
+                    with qos_state.lock:
+                        qos_state.live_errors["tenant_b"] += 1
+
+        def _telemetry_sampler() -> None:
+            while not qos_state.stop_event.is_set() and time.perf_counter() < stop_at:
+                time.sleep(3.0)
+                with lat_lock:
+                    sb = list(win_b)
+                    win_b.clear()
+                if sb:
+                    metrics_store.record_metric(
+                        tenant="tenant_b",
+                        workload_mode="qos_solo_baseline",
+                        ttft_ms=0.0,
+                        tokens_per_sec=0.0,
+                        s3_p50_ms=round(statistics.median(sb), 2),
+                        s3_p99_ms=_percentile(sb, 99),
+                        ops_per_sec=round(len(sb) / 3.0, 1),
+                        throughput_mbps=round((len(sb) * 0.5) / 3.0, 1),
+                        error_count=0,
+                    )
+
+        sampler_t = threading.Thread(target=_telemetry_sampler, daemon=True)
+        sampler_t.start()
+
+        with ThreadPoolExecutor(max_workers=threads) as pool:
+            futs = [pool.submit(_blast_b, i) for i in range(threads)]
+            for f in futs:
+                f.result()
+
+        elapsed = max(0.5, time.perf_counter() - t_start)
+        with qos_state.lock:
+            ops_b = qos_state.live_ops["tenant_b"]
+            err_b = qos_state.live_errors["tenant_b"]
+
+        p50_b = round(statistics.median(lat_b), 1) if lat_b else 0.0
+        p99_b = _percentile(lat_b, 99)
+        ops_s = round(ops_b / elapsed, 1)
+        t_b_name = get_tenant_config("tenant_b").get("name", "liveops-tenant-b")
+
+        solo_res = {
+            "completed_at": time.time(),
+            "duration_sec": round(elapsed, 1),
+            "configured_duration_sec": duration_sec,
+            "threads": threads,
+            "object_kb": 512,
+            "credits": credits,
+            "tenant_name": t_b_name,
+            "bucket": QOS_BUCKET_B,
+            "priority": prio_b,
+            "ops": ops_b,
+            "ops_per_sec": ops_s,
+            "p50_ms": p50_b,
+            "p99_ms": p99_b,
+            "total_mb": round(ops_b * 0.5, 1),
+            "errors": err_b,
+        }
+
+        with qos_state.lock:
+            qos_state.solo_baseline = solo_res
+            qos_state.last_error = None
+            qos_state.running = False
+
+        metrics_store.record_event(
+            category="qos",
+            label=(
+                f"QoS Solo Baseline COMPLETE ({round(elapsed)}s): "
+                f"{t_b_name} [{prio_b.upper()}] uncontended — {ops_s} ops/s ({ops_b} ops · {err_b} err)"
+            ),
+            tenant="tenant_b",
+            duration_ms=round(elapsed * 1000.0, 1),
+            status="success",
+            details=solo_res,
+        )
+    except Exception as exc:
+        with qos_state.lock:
+            qos_state.last_error = str(exc)
+            qos_state.running = False
+
+
 @router.post("/qos/drill/start")
 def start_qos_drill(req: QosDrillRequest):
-    """Start a 15s / 30s / 60s Fair-Share QoS contention drill on dedicated buckets liveops-qos-a and liveops-qos-b."""
+    """Start a Fair-Share QoS contention drill ('contention') or Tenant B uncontended baseline ('solo_b')."""
     t_b = get_tenant_config("tenant_b")
     if not (t_b.get("provisioned") and t_b.get("access_key")):
         raise HTTPException(
             status_code=400,
             detail="Tenant B is not provisioned yet. Onboard Tenant B first on Live Tenant Onboarding.",
         )
+
+    mode = (req.mode or "contention").strip().lower()
+    if mode not in ("contention", "solo_b"):
+        raise HTTPException(status_code=400, detail="mode must be 'contention' or 'solo_b'.")
 
     duration = int(req.duration_sec)
     if duration not in (15, 30, 60):
@@ -474,7 +615,7 @@ def start_qos_drill(req: QosDrillRequest):
 
     with qos_state.lock:
         if qos_state.running:
-            raise HTTPException(status_code=409, detail="A Fair-Share QoS contention drill is already running.")
+            raise HTTPException(status_code=409, detail="A Fair-Share QoS drill is already running.")
 
     # Snapshot live cluster priorities & credits right before starting
     info = _fetch_cluster_qos_info()
@@ -486,6 +627,7 @@ def start_qos_drill(req: QosDrillRequest):
 
     with qos_state.lock:
         qos_state.running = True
+        qos_state.running_mode = mode
         qos_state.stop_event.clear()
         qos_state.started_at = time.time()
         qos_state.duration_sec = duration
@@ -495,25 +637,43 @@ def start_qos_drill(req: QosDrillRequest):
         qos_state.live_ops = {"tenant_a": 0, "tenant_b": 0}
         qos_state.live_errors = {"tenant_a": 0, "tenant_b": 0}
         qos_state.last_error = None
-        t = threading.Thread(
-            target=_run_qos_drill_worker,
-            args=(duration, threads, prio_a, prio_b, credits),
-            name="liveops-qos-drill",
-            daemon=True,
-        )
+        if mode == "solo_b":
+            t = threading.Thread(
+                target=_run_qos_solo_b_worker,
+                args=(duration, threads, prio_b, credits),
+                name="liveops-qos-solo-b",
+                daemon=True,
+            )
+        else:
+            t = threading.Thread(
+                target=_run_qos_drill_worker,
+                args=(duration, threads, prio_a, prio_b, credits),
+                name="liveops-qos-drill",
+                daemon=True,
+            )
         qos_state._thread = t
         t.start()
 
-    metrics_store.record_event(
-        category="qos",
-        label=f"QoS Contention Drill STARTED ({duration}s · {t_a_name}={prio_a.upper()} vs {t_b_name}={prio_b.upper()})",
-        tenant="tenant_a",
-        status="success",
-        details={"duration_sec": duration, "threads_per_tenant": threads, "prio_a": prio_a, "prio_b": prio_b},
-    )
+    if mode == "solo_b":
+        metrics_store.record_event(
+            category="qos",
+            label=f"QoS Solo Baseline STARTED ({duration}s · {t_b_name}={prio_b.upper()} uncontended)",
+            tenant="tenant_b",
+            status="success",
+            details={"mode": mode, "duration_sec": duration, "threads": threads, "prio_b": prio_b},
+        )
+    else:
+        metrics_store.record_event(
+            category="qos",
+            label=f"QoS Contention Drill STARTED ({duration}s · {t_a_name}={prio_a.upper()} vs {t_b_name}={prio_b.upper()})",
+            tenant="tenant_a",
+            status="success",
+            details={"mode": mode, "duration_sec": duration, "threads_per_tenant": threads, "prio_a": prio_a, "prio_b": prio_b},
+        )
 
     return {
         "status": "started",
+        "mode": mode,
         "duration_sec": duration,
         "threads_per_tenant": threads,
         "bucket_a": QOS_BUCKET_A,
@@ -555,6 +715,7 @@ def cleanup_qos_buckets():
 
     with qos_state.lock:
         qos_state.last_result = None
+        qos_state.solo_baseline = None
 
     return {
         "status": "cleaned",

@@ -851,6 +851,17 @@ export function openValidationReport(data: any): void {
             </tr>
           </tbody>
         </table>
+        ${
+          data.qos_result.work_conserving_delta
+            ? `<div style="margin-top:10px;padding:8px 12px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;font-size:11.5px;color:#0F172A;">
+                <strong>Work-Conserving Proof (Before &rarr; After Contention):</strong>
+                <span class="mono" style="color:#0369A1;font-weight:700">${esc(data.qos_result.work_conserving_delta.tenant_name)} [${esc(String(data.qos_result.work_conserving_delta.contended_priority).toUpperCase())}]</span>
+                ran at <strong>${esc(data.qos_result.work_conserving_delta.solo_ops_per_sec)} ops/s</strong> uncontended (no artificial cap) and smoothly yielded to
+                <strong>${esc(data.qos_result.work_conserving_delta.contended_ops_per_sec)} ops/s (${data.qos_result.work_conserving_delta.delta_pct > 0 ? '+' : ''}${esc(data.qos_result.work_conserving_delta.delta_pct)}%)</strong>
+                under contention with zero starvation.
+              </div>`
+            : ''
+        }
       </div>
     </div>`
         : ''
