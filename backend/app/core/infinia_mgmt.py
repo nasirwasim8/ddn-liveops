@@ -133,6 +133,28 @@ def ssh_exec(command: str, timeout: int = 30) -> Tuple[int, str, str]:
         exit_code = stdout.channel.recv_exit_status()
         out_clean = strip_ansi(stdout.read().decode(errors="replace"))
         err_clean = strip_ansi(stderr.read().decode(errors="replace"))
+
+        # Auto-refresh expired redcli JWT token once and retry transparently
+        combined_low = (out_clean + " " + err_clean).lower()
+        if (
+            exit_code != 0
+            and "redcli" in command
+            and "user login" not in command
+            and ("token expired" in combined_low or "authorization token" in combined_low or "please login" in combined_low)
+        ):
+            mgmt_user = cfg.get("mgmt_user", "realm_admin")
+            mgmt_pass = cfg.get("mgmt_password", "")
+            if mgmt_user and mgmt_pass:
+                login_cmd = f"redcli --server https://{host} user login {mgmt_user} -p '{mgmt_pass}'"
+                _, l_out, l_err = client.exec_command(login_cmd, timeout=15)
+                l_rc = l_out.channel.recv_exit_status()
+                _ = l_out.read(), l_err.read()
+                if l_rc == 0:
+                    _, stdout2, stderr2 = client.exec_command(command, timeout=timeout)
+                    exit_code = stdout2.channel.recv_exit_status()
+                    out_clean = strip_ansi(stdout2.read().decode(errors="replace"))
+                    err_clean = strip_ansi(stderr2.read().decode(errors="replace"))
+
         return exit_code, out_clean, err_clean
     finally:
         client.close()
